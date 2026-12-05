@@ -1,0 +1,169 @@
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { OidcClient } from '../auth/oidc'
+import { ApiError } from '../services/api'
+import { api, setApiAccessToken } from '../services'
+import { AuthContext, type SessionUser } from './authContext'
+
+type AccountResponse = { first_name: string; last_name: string; email: string }
+type Claims = { given_name?: string; family_name?: string; email?: string; preferred_username?: string; realm_access?: { roles?: string[] }; resource_access?: Record<string, { roles?: string[] }> }
+const CALLBACK_RETRY_KEY = 'atelie.auth.callback-retry'
+const wait = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms))
+const localKeycloakUrl = window.location.hostname === 'localhost' ? 'http://localhost:8180' : window.location.origin
+
+const oidc = new OidcClient({
+  baseUrl: import.meta.env.VITE_KEYCLOAK_URL || localKeycloakUrl,
+  realm: import.meta.env.VITE_KEYCLOAK_REALM || 'atelie',
+  clientId: import.meta.env.VITE_KEYCLOAK_CLIENT_ID || 'atelie-web',
+  redirectUri: `${window.location.origin}/auth/callback`,
+}, window.sessionStorage, url => window.location.assign(url))
+
+function claims(token: string): Claims {
+  const payload = token.split('.')[1]
+  if (!payload) return {}
+  try { return JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as Claims }
+  catch { return {} }
+}
+
+async function validateSession(token: string): Promise<SessionUser> {
+  setApiAccessToken(token)
+  const tokenClaims = claims(token)
+  const roles = [...new Set([
+    ...(tokenClaims.realm_access?.roles ?? []),
+    ...Object.values(tokenClaims.resource_access ?? {}).flatMap(value => value.roles ?? []),
+  ])]
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const account = await api.get<AccountResponse>('/api/accounts/me')
+      console.info('[auth] Perfil confirmado', { attempt: attempt + 1 })
+      return {
+        name: [account.first_name, account.last_name].filter(Boolean).join(' ') || tokenClaims.given_name || 'Usuário',
+        roles, accountIncomplete: false, firstName: account.first_name ?? '',
+        lastName: account.last_name ?? '', email: account.email ?? tokenClaims.email ?? '',
+      }
+    } catch (error) {
+      const status = error instanceof ApiError ? error.status : null
+      console.warn('[auth] Consulta do perfil falhou', { attempt: attempt + 1, status })
+      if (error instanceof ApiError && error.status === 403 && error.message === 'ACCOUNT_INCOMPLETE') {
+        return {
+          name: tokenClaims.given_name || tokenClaims.preferred_username || 'Usuário',
+          roles, accountIncomplete: true, firstName: tokenClaims.given_name ?? '',
+          lastName: tokenClaims.family_name ?? '', email: tokenClaims.email ?? '',
+        }
+      }
+      if (error instanceof ApiError && error.status === 404 && attempt === 3) {
+        return {
+          name: tokenClaims.given_name || tokenClaims.preferred_username || 'Usuário',
+          roles, accountIncomplete: true, firstName: tokenClaims.given_name ?? '',
+          lastName: tokenClaims.family_name ?? '', email: tokenClaims.email ?? '',
+        }
+      }
+      if (attempt < 3 && (status === 404 || status === 401 || status === 429 || (status !== null && status >= 500) || status === null)) {
+        await wait(300 * 2 ** attempt)
+        continue
+      }
+      setApiAccessToken(null)
+      throw error
+    }
+  }
+  throw new Error('Não foi possível validar a sessão.')
+}
+
+async function establishSession(token: string): Promise<SessionUser> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await validateSession(token)
+    } catch (error) {
+      if (!(error instanceof ApiError && (error.status === 401 || error.status === 403)) || attempt === 2) throw error
+      console.info('[auth] Sessão ainda não aceita pela API; renovando token', { attempt: attempt + 1, status: error.status })
+      await wait(500 * 2 ** attempt)
+      token = await oidc.refresh() ?? token
+    }
+  }
+  throw new Error('Não foi possível validar a sessão.')
+}
+
+let initialization: Promise<SessionUser | null> | null = null
+
+async function initialize(): Promise<SessionUser | null> {
+  if (window.location.pathname === '/auth/callback') {
+    const result = await oidc.callback(window.location.href)
+    if (result.error === 'login_required') {
+      window.sessionStorage.removeItem('atelie.auth.has-session')
+      window.history.replaceState(null, '', result.returnTo)
+      return null
+    }
+    if (result.error && ['temporarily_unavailable', 'server_error'].includes(result.error)
+        && !window.sessionStorage.getItem(CALLBACK_RETRY_KEY)) {
+      window.sessionStorage.setItem(CALLBACK_RETRY_KEY, '1')
+      await wait(800)
+      await oidc.login(result.returnTo)
+      return null
+    }
+    if (result.error || !result.accessToken) throw new Error('Autenticação não concluída')
+    const session = await establishSession(result.accessToken)
+    window.sessionStorage.removeItem(CALLBACK_RETRY_KEY)
+    window.history.replaceState(null, '', result.returnTo)
+    return session
+  }
+  if (window.sessionStorage.getItem('atelie.auth.has-session')) {
+    await oidc.login(window.location.pathname + window.location.search, undefined, 'none')
+  }
+  return null
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<SessionUser | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [authError, setAuthError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let active = true
+    initialization ??= initialize()
+    initialization.then(session => {
+      if (session) window.sessionStorage.setItem('atelie.auth.has-session', '1')
+      if (active) { setUser(session); setAuthError(null); setIsLoading(false) }
+    }).catch((error: unknown) => {
+      oidc.clear()
+      setApiAccessToken(null)
+      window.sessionStorage.removeItem('atelie.auth.has-session')
+      if (window.location.pathname === '/auth/callback') {
+        window.history.replaceState(null, '', '/auth/callback')
+      }
+      if (active) {
+        setAuthError(error instanceof Error ? error.message : 'Não foi possível concluir a autenticação.')
+        setUser(null)
+        setIsLoading(false)
+      }
+    })
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    if (!user) return
+    const timer = window.setInterval(async () => {
+      if (Date.now() < oidc.expiry - 60_000) return
+      try {
+        const token = await oidc.refresh()
+        if (!token) throw new Error('Sessão expirada')
+        setUser(await validateSession(token))
+      } catch {
+        oidc.clear()
+        setApiAccessToken(null)
+        window.sessionStorage.removeItem('atelie.auth.has-session')
+        setUser(null)
+      }
+    }, 30_000)
+    return () => window.clearInterval(timer)
+  }, [user])
+
+  const login = useCallback((returnTo?: string, provider?: 'google') => oidc.login(returnTo ?? window.location.pathname, provider), [])
+  const register = useCallback(() => oidc.login('/', undefined, undefined, 'registrations'), [])
+  const logout = useCallback(() => { setUser(null); setApiAccessToken(null); window.sessionStorage.removeItem('atelie.auth.has-session'); oidc.logout() }, [])
+  const refreshSession = useCallback(async () => {
+    const token = await oidc.refresh()
+    if (!token) throw new Error('Não foi possível renovar a sessão')
+    setUser(await validateSession(token))
+  }, [])
+
+  return <AuthContext.Provider value={{ user, isLoading, authError, login, register, logout, refreshSession }}>{children}</AuthContext.Provider>
+}

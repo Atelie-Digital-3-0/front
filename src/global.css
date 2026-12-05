@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #9E502B;
+  --color-primary-dark: #BC633D;
+
+  --color-secondary: #2E536E;
+  --color-secondary-light: #4A7A9F;
+
+  --color-success: #3A8C5E;
+  --color-success-dark: #1C5738;
+
+  --color-danger: #D14343;
+  --color-danger-dark: #B12F2F;
+
+  --color-warning: #C89E3A;
+
+  --color-highlight: #E27C6A;
+  --color-base:#f1e2cf;
+
+  --color-background: #FFFFFF;
+  --color-surface: #F9F5F1;
+  --color-card: #F7F1EB;
+
+  --color-text: #1E1E1E;
+  --color-gray: #363636;
+  
+
+  --font-title: "Playfair Display", serif;
+  --font-body: system-ui, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-surface text-text;
+    font-family: var(--font-body);
+  }
+
+  h1,h2,h3,h4,h5,h6 {
+    font-family: var(--font-title);
+    color: var(--color-primary);
+  }
+
+  
+  *:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+}
+
+@layer components {
+  .container-app {
+    @apply mx-auto w-full max-w-screen-2xl px-4 lg:px-8;
+  }
+}
+
+
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}

@@ -1,0 +1,135 @@
+import { useEffect, useState } from 'react'
+import { User } from 'lucide-react'
+import { Stars } from '../../../../components/ui/Stars'
+import { Button } from '../../../../components/ui/Button'
+import { ReviewModal } from './ReviewModal'
+import { deriveReviewTitle } from '../../../../utils/deriveReviewTitle'
+import { reviews as reviewService, type Review } from '../../../../services/reviews'
+import { useAuth } from '../../../../hooks/useAuth'
+
+type ReviewListProps = {
+  productId: string
+  variant?: string | null
+}
+
+type ReviewSummaryProps = {
+  average: number
+  distribution: Record<1 | 2 | 3 | 4 | 5, number>
+  onAddReview: () => void
+}
+
+function ReviewCard({ review }: { review: Review }) {
+  const comment = review.comment?.trim() || 'Avaliação sem comentário.'
+  return (
+    <div className="bg-card rounded-2xl p-6 flex flex-col gap-3">
+      <div className="flex items-center gap-3">
+        <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+          <User size={24} color="gray" />
+        </div>
+        <p className="text-sm font-semibold text-text">Cliente verificado</p>
+      </div>
+      <div className="flex items-center gap-2">
+        <Stars rating={review.rating} />
+        <span className="text-sm font-semibold text-text">{deriveReviewTitle(comment)}</span>
+      </div>
+      <p className="text-sm text-text/70 leading-relaxed">{comment}</p>
+    </div>
+  )
+}
+
+function ReviewSummary({ average, distribution, onAddReview }: ReviewSummaryProps) {
+  const total = Object.values(distribution).reduce((sum, count) => sum + count, 0)
+  return (
+    <div className="flex flex-col gap-4 min-w-48">
+      <div className="flex items-end gap-2">
+        <span className="text-5xl text-primary font-body font-bold">{average.toFixed(1)}</span>
+        <div className="pb-1 flex flex-col">
+          <Stars rating={average} />
+          <p className="text-xs text-text/50 font-body">{total} avaliações</p>
+        </div>
+      </div>
+      <div className="flex flex-col gap-2">
+        {([5, 4, 3, 2, 1] as const).map(star => {
+          const count = distribution[star]
+          const percentage = total > 0 ? (count / total) * 100 : 0
+          return (
+            <div key={star} className="flex items-center gap-2">
+              <span className="text-xs text-text/60 w-3 text-right">{star}</span>
+              <div className="flex-1 h-2.5 bg-surface rounded-full overflow-hidden border border-primary/20">
+                <div className="h-full bg-warning rounded-full" style={{ width: `${percentage}%` }} />
+              </div>
+              <span className="text-xs text-text/50 w-12 text-right">{count}</span>
+            </div>
+          )
+        })}
+      </div>
+      <Button onClick={onAddReview} size="md">Adicionar avaliação</Button>
+    </div>
+  )
+}
+
+export function ReviewList({ productId, variant }: ReviewListProps) {
+  const { user, login } = useAuth()
+  const [modalOpen, setModalOpen] = useState(false)
+  const [items, setItems] = useState<Review[]>([])
+  const [average, setAverage] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    reviewService.list(productId)
+      .then(result => {
+        if (!active) return
+        setItems(result.reviews)
+        setAverage(result.average_rating)
+      })
+      .catch(() => { if (active) setError('Não foi possível carregar as avaliações.') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [productId])
+
+  const distribution = items.reduce(
+    (result, review) => {
+      const rating = review.rating as 1 | 2 | 3 | 4 | 5
+      result[rating] += 1
+      return result
+    },
+    { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 } as Record<1 | 2 | 3 | 4 | 5, number>,
+  )
+
+  async function openReviewModal() {
+    if (!user) {
+      await login(window.location.pathname)
+      return
+    }
+    setModalOpen(true)
+  }
+
+  async function submitReview(rating: number, comment: string) {
+    const created = await reviewService.create(productId, rating, comment)
+    setItems(current => [created, ...current])
+    setAverage(current => ((current * items.length) + created.rating) / (items.length + 1))
+    setModalOpen(false)
+  }
+
+  if (loading) return <p className="text-sm text-text/50">Carregando avaliações...</p>
+
+  return (
+    <section className="mt-12 flex flex-col gap-6">
+      <h2 className="text-2xl font-bold">Avaliações dos clientes</h2>
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+      <div className="flex flex-col lg:flex-row gap-8">
+        <ReviewSummary average={average} distribution={distribution} onAddReview={() => void openReviewModal()} />
+        <div className="flex flex-col gap-4 flex-1">
+          {items.length === 0
+            ? <p className="text-sm text-text/50">Este produto ainda não possui avaliações.</p>
+            : items.map(review => <ReviewCard key={review.id} review={review} />)}
+        </div>
+      </div>
+      {modalOpen && (
+        <ReviewModal variant={variant} onClose={() => setModalOpen(false)} onSubmit={submitReview} />
+      )}
+    </section>
+  )
+}
