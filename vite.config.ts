@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 const apiTarget = process.env.VITE_API_PROXY_TARGET || 'http://localhost:8080'
 const keycloakTarget = process.env.VITE_KEYCLOAK_PROXY_TARGET || 'http://localhost:8180'
+const minioTarget = process.env.VITE_MINIO_PROXY_TARGET || 'http://localhost:9000'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -28,6 +29,11 @@ export default defineConfig({
         target: keycloakTarget,
         changeOrigin: true,
         autoRewrite: true,
+      },
+      '/media/atelie/': {
+        target: minioTarget,
+        changeOrigin: true,
+        rewrite: path => path.replace(/^\/media/, ''),
       },
     },
   },
