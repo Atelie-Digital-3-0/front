@@ -9,6 +9,7 @@ import {NewStore} from '../pages/artisan/store/new/index'
 import {EditStore} from '../pages/artisan/store/edit/index'
 import {StoreProfile} from '../pages/artisan/store/profile/index'
 import { ArtisanOrderDetailPage } from '../pages/artisan/orders/detail'
+import { WalletPage } from '../pages/artisan/wallet'
 
 
 export function ArtisianRoutes(){
@@ -18,6 +19,7 @@ export function ArtisianRoutes(){
           <Route path='/dashboard' element={<Dashboard/>} />
           <Route path='/products' element={<ArtisanProducts/>} />
           <Route path='/orders' element={<ArtisanOrders/>} />
+          <Route path='/wallet' element={<WalletPage/>} />
           <Route path='/orders/:orderId' element={<ArtisanOrderDetailPage/>} />
           <Route path='/products/new' element={<NewProduct/>} />
           <Route path='/products/edit/:id' element={<EditProduct />} />

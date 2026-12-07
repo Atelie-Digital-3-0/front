@@ -6,6 +6,8 @@ import { Button } from '../../../components/ui/Button'
 import { stores, type StoreInput } from '../../../services/stores'
 import { ApiError } from '../../../services/api'
 import { useAuth } from '../../../hooks/useAuth'
+import { formatCEP, formatPhone, unformatCEP } from '../../../utils/formatters'
+import { useToast } from '../../../providers/toastContext'
 import { 
   storeCreateSchema, 
   storeUpdateSchema, 
@@ -42,6 +44,7 @@ type FormErrors = Partial<Record<string, string>>
 
 export function StoreForm({ mode }: StoreFormProps) {
   const navigate = useNavigate()
+  const notify = useToast()
   const { refreshSession } = useAuth()
   const [categories, setCategories] = useState<Category[]>([])
   const [store, setStore] = useState<StorePublic | null>(null)
@@ -99,7 +102,8 @@ export function StoreForm({ mode }: StoreFormProps) {
   }, [mode, loadStore])
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) {
-    const { name, value } = e.target
+    const { name } = e.target
+    const value = name === 'phone' ? formatPhone(e.target.value) : e.target.value
     
     if (mode === 'create') {
       setCreateForm(prev => ({ ...prev, [name]: value }))
@@ -109,7 +113,9 @@ export function StoreForm({ mode }: StoreFormProps) {
   }
 
   function handleAddressChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const { name, value } = e.target
+    const { name } = e.target
+    const value = name === 'zip_code' ? formatCEP(e.target.value) : name === 'state' ? e.target.value.toUpperCase() : e.target.value
+    if (name === 'zip_code') setErrors(previous => ({ ...previous, zip_code: undefined }))
     
     if (mode === 'create') {
       setCreateForm(prev => ({
@@ -139,6 +145,27 @@ export function StoreForm({ mode }: StoreFormProps) {
           },
         } : null
       })
+    }
+  }
+
+  async function lookupZipCode() {
+    const zipCode = unformatCEP(mode === 'create' ? createForm.address.zip_code : updateForm?.address?.zip_code ?? '')
+    if (zipCode.length !== 8) return
+    try {
+      const result = await stores.lookupZipCode(zipCode)
+      const fill = (address: StoreCreate['address']) => ({
+        ...address,
+        street: result.street || address.street,
+        neighborhood: result.neighborhood || address.neighborhood,
+        city: result.city || address.city,
+        state: result.state || address.state,
+      })
+      if (mode === 'create') setCreateForm(current => unformatCEP(current.address.zip_code) === zipCode ? { ...current, address: fill(current.address) } : current)
+      else setUpdateForm(current => current?.address && unformatCEP(current.address.zip_code ?? '') === zipCode
+        ? { ...current, address: fill({ ...EMPTY_CREATE_FORM.address, ...current.address }) } : current)
+      setErrors(previous => ({ ...previous, zip_code: undefined }))
+    } catch {
+      setErrors(previous => ({ ...previous, zip_code: 'CEP não encontrado ou consulta indisponível. Preencha o endereço manualmente.' }))
     }
   }
 
@@ -202,12 +229,13 @@ export function StoreForm({ mode }: StoreFormProps) {
         }
         const created = await stores.create(request, imageFile!, bannerFile!)
         setStore(created)
+        notify('success', 'Loja criada. Ativando o acesso de artesão.')
         // A role é concedida pela outbox depois da criação. A tentativa é limitada.
         for (let attempt = 0; attempt < 5; attempt++) {
           await new Promise(resolve => setTimeout(resolve, 2000))
           try {
-            await refreshSession()
-            await stores.mine()
+            const session = await refreshSession()
+            if (!session.roles.includes('ARTISAN')) continue
             navigate('/artisan/dashboard')
             return
           } catch { /* A role pode ainda não ter sido propagada. */ }
@@ -219,6 +247,7 @@ export function StoreForm({ mode }: StoreFormProps) {
           description: updateForm?.description, phone: updateForm?.phone, email: updateForm?.email,
           address: updateForm?.address,
         }, imageFile, bannerFile)
+        notify('success', 'Loja atualizada.')
         navigate('/artisan/dashboard')
       }
     } catch (error) {
@@ -326,7 +355,7 @@ export function StoreForm({ mode }: StoreFormProps) {
           )}
 
           <div className="grid grid-cols-2 gap-3">
-            <Input label="Telefone*" name="phone" value={isCreate ? createForm.phone : updateForm?.phone ?? ''} onChange={handleChange} error={errors.phone} required={isCreate} />
+            <Input label="Telefone*" name="phone" type="tel" value={isCreate ? createForm.phone : updateForm?.phone ?? ''} onChange={handleChange} error={errors.phone} maxLength={15} required={isCreate} />
             <Input label="E-mail*" name="email" type="email" value={isCreate ? createForm.email : updateForm?.email ?? ''} onChange={handleChange} error={errors.email} required={isCreate} />
           </div>
         </div>
@@ -398,8 +427,11 @@ export function StoreForm({ mode }: StoreFormProps) {
               name="zip_code"
               value={form.address?.zip_code ?? ''}
               onChange={handleAddressChange}
+              onBlur={() => void lookupZipCode()}
               placeholder="59965-000"
               maxLength={9}
+              inputMode="numeric"
+              error={errors.zip_code}
             />
             <Input
               label="Número*"
