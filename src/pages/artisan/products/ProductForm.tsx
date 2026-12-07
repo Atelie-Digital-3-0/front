@@ -10,6 +10,7 @@ import { products, type Product } from '../../../services/products'
 import { stores } from '../../../services/stores'
 import { createProductFormData } from '../../../services/productContract'
 import { ApiError } from '../../../services/api'
+import { useToast } from '../../../providers/toastContext'
 
 type ProductFormProps = {
   mode: 'create' | 'edit'
@@ -32,6 +33,7 @@ type FormErrors = Partial<Record<string, string>>
 
 export function ProductForm({ mode }: ProductFormProps) {
   const navigate = useNavigate()
+  const notify = useToast()
   const { id } = useParams()
 
   const [name, setName] = useState('')
@@ -41,7 +43,7 @@ export function ProductForm({ mode }: ProductFormProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isLoading, setIsLoading] = useState(mode === 'edit')
   const [loadedProduct, setLoadedProduct] = useState<Product | null>(null)
-  const [variationIds, setVariationIds] = useState<string[]>([])
+  const [variationIds, setVariationIds] = useState<(string | null)[]>([])
   const [removedVariationIds, setRemovedVariationIds] = useState<string[]>([])
   const [filePreviews, setFilePreviews] = useState<{ file: File; url: string }[][]>([[]])
 
@@ -102,11 +104,13 @@ export function ProductForm({ mode }: ProductFormProps) {
 
   function addVariation() {
     setVariations(prev => [...prev, { ...EMPTY_VARIATION }])
+    setVariationIds(prev => [...prev, null])
     setFilePreviews(prev => [...prev, []])
   }
 
   function removeVariation(index: number) {
-    if (mode === 'edit' && variationIds[index]) setRemovedVariationIds(prev => [...prev, variationIds[index]])
+    const existingId = variationIds[index]
+    if (mode === 'edit' && existingId) setRemovedVariationIds(prev => [...prev, existingId])
     setVariationIds(prev => prev.filter((_, i) => i !== index))
     setFilePreviews(prev => prev.filter((_, i) => i !== index))
     setVariations(prev => prev.filter((_, i) => i !== index))
@@ -170,10 +174,6 @@ export function ProductForm({ mode }: ProductFormProps) {
       return
     }
 
-    if (mode === 'edit' && !variationIds.length) {
-      setErrors({ variations: 'O produto precisa manter pelo menos uma variação.' }); return
-    }
-
     setIsSubmitting(true)
     try {
       if (mode === 'create') {
@@ -188,15 +188,25 @@ export function ProductForm({ mode }: ProductFormProps) {
       } else {
         if (!id || !loadedProduct) throw new Error('Produto não carregado')
         await products.update(id, { name, description })
+        const knownIds = new Set(loadedProduct.variations.map(item => item.id))
         for (let index = 0; index < variations.length; index++) {
           const variationId = variationIds[index]
           const variation = variations[index]
-          await products.updateVariation(id, variationId, {
+          const payload = {
             price: variation.price, stock: variation.stock, weight: variation.weight || null,
             length: variation.length || null, width: variation.width || null, height: variation.height || null,
             sku: variation.sku, color: variation.color, size: variation.size,
-          })
+          }
           const newFiles = filePreviews[index].map(item => item.file)
+          if (!variationId) {
+            const created = await products.addVariation(id, { ...payload, primary: false }, newFiles)
+            const added = created.variations.find(item => !knownIds.has(item.id))
+            if (!added) throw new Error('Não foi possível identificar a nova variação.')
+            knownIds.add(added.id)
+            setVariationIds(current => current.map((value, position) => position === index ? added.id : value))
+            continue
+          }
+          await products.updateVariation(id, variationId, payload)
           if (newFiles.length) await products.addVariationImages(id, variationId, newFiles)
           const originals = loadedProduct.variations.find(item => item.id === variationId)?.images ?? []
           const currentUrls = new Set(variation.images.map(image => image.url))
@@ -207,7 +217,7 @@ export function ProductForm({ mode }: ProductFormProps) {
         for (const variationId of removedVariationIds) await products.deleteVariation(id, variationId)
       }
 
-      // toast.success(mode === 'create' ? 'Produto criado!' : 'Produto atualizado!')
+      notify('success', mode === 'create' ? 'Produto criado.' : 'Produto atualizado.')
       navigate('/artisan/products')
     } catch (error) {
       setErrors({ name: error instanceof ApiError ? error.message : 'Erro ao salvar produto. Tente novamente.' })
@@ -444,8 +454,6 @@ export function ProductForm({ mode }: ProductFormProps) {
         <button
           type="button"
           onClick={addVariation}
-          disabled={mode === 'edit'}
-          title={mode === 'edit' ? 'A API atual não permite adicionar variações a um produto existente' : undefined}
           className="flex items-center justify-center gap-2 border-2 border-dashed border-primary/20 rounded-2xl p-4 text-sm text-primary/60 hover:border-primary/50 hover:text-primary transition-colors"
         >
           <Plus size={16} />

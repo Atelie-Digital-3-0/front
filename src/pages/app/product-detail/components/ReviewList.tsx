@@ -3,12 +3,13 @@ import { User } from 'lucide-react'
 import { Stars } from '../../../../components/ui/Stars'
 import { Button } from '../../../../components/ui/Button'
 import { ReviewModal } from './ReviewModal'
-import { deriveReviewTitle } from '../../../../utils/deriveReviewTitle'
 import { reviews as reviewService, type Review } from '../../../../services/reviews'
-import { useAuth } from '../../../../hooks/useAuth'
+import { useRequireCompleteAccount } from '../../../../hooks/useRequireCompleteAccount'
+import { useToast } from '../../../../providers/toastContext'
 
 type ReviewListProps = {
   productId: string
+  variationId: string
   variant?: string | null
 }
 
@@ -23,16 +24,18 @@ function ReviewCard({ review }: { review: Review }) {
   return (
     <div className="bg-card rounded-2xl p-6 flex flex-col gap-3">
       <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
-          <User size={24} color="gray" />
+        <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center shrink-0 overflow-hidden">
+          {review.user_profile_image_url
+            ? <img src={review.user_profile_image_url} alt="" className="h-full w-full object-cover" />
+            : <User size={24} color="gray" />}
         </div>
-        <p className="text-sm font-semibold text-text">Cliente verificado</p>
+        <p className="min-w-0 break-words [overflow-wrap:anywhere] text-sm font-semibold text-text">{review.user_name || 'Cliente verificado'}</p>
       </div>
       <div className="flex items-center gap-2">
         <Stars rating={review.rating} />
-        <span className="text-sm font-semibold text-text">{deriveReviewTitle(comment)}</span>
+        <span className="text-sm font-semibold text-text">{review.variant_name || 'Avaliação do produto'}</span>
       </div>
-      <p className="text-sm text-text/70 leading-relaxed">{comment}</p>
+      <p className="break-words [overflow-wrap:anywhere] text-sm text-text/70 leading-relaxed">{comment}</p>
     </div>
   )
 }
@@ -68,8 +71,9 @@ function ReviewSummary({ average, distribution, onAddReview }: ReviewSummaryProp
   )
 }
 
-export function ReviewList({ productId, variant }: ReviewListProps) {
-  const { user, login } = useAuth()
+export function ReviewList({ productId, variationId, variant }: ReviewListProps) {
+  const requireCompleteAccount = useRequireCompleteAccount()
+  const notify = useToast()
   const [modalOpen, setModalOpen] = useState(false)
   const [items, setItems] = useState<Review[]>([])
   const [average, setAverage] = useState(0)
@@ -99,18 +103,16 @@ export function ReviewList({ productId, variant }: ReviewListProps) {
   )
 
   async function openReviewModal() {
-    if (!user) {
-      await login(window.location.pathname)
-      return
-    }
+    if (!(await requireCompleteAccount())) return
     setModalOpen(true)
   }
 
   async function submitReview(rating: number, comment: string) {
-    const created = await reviewService.create(productId, rating, comment)
+    const created = await reviewService.create(productId, rating, comment, variationId)
     setItems(current => [created, ...current])
     setAverage(current => ((current * items.length) + created.rating) / (items.length + 1))
     setModalOpen(false)
+    notify('success', 'Avaliação enviada.')
   }
 
   if (loading) return <p className="text-sm text-text/50">Carregando avaliações...</p>

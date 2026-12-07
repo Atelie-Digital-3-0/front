@@ -9,6 +9,7 @@ import { ConfirmModal } from '../../../components/ui/ConfirmModal'
 import { products, type Product } from '../../../services/products'
 import { stores } from '../../../services/stores'
 import { ApiError } from '../../../services/api'
+import { useToast } from '../../../providers/toastContext'
 
 
 type ArtisanProduct = {
@@ -35,6 +36,7 @@ function toRow(product: Product): ArtisanProduct {
 }
 
 export function ArtisanProducts() {
+  const notify = useToast()
   const [page, setPage] = useState(1)
   const [rows, setRows] = useState<ArtisanProduct[]>([])
   const [totalPages, setTotalPages] = useState(0)
@@ -86,9 +88,10 @@ export function ArtisanProducts() {
 
       // Fecha o modal
       handleCloseDeleteModal()
+      notify('success', 'Produto excluído.')
 
     } catch (error) {
-      setError(error instanceof ApiError ? error.message : 'Não foi possível excluir o produto.')
+      notify('error', error instanceof ApiError ? error.message : 'Não foi possível excluir o produto.')
     } finally {
       setIsDeleting(false)
     }

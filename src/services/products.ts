@@ -19,6 +19,12 @@ export const products = {
   delete: (id: string) => api.delete(`/api/products/${encodeURIComponent(id)}`),
   create: (storeId: string, data: FormData) => api.post<Product>(`/api/stores/${encodeURIComponent(storeId)}/products`, data),
   update: (id: string, payload: { name?: string; description?: string | null }) => api.patch<Product>(`/api/products/${encodeURIComponent(id)}`, payload),
+  addVariation: (productId: string, payload: object, files: File[]) => {
+    const data = new FormData()
+    data.append('request', new Blob([JSON.stringify(payload)], { type: 'application/json' }))
+    files.forEach(file => data.append('images', file))
+    return api.post<Product>(`/api/products/${encodeURIComponent(productId)}/variations`, data)
+  },
   updateVariation: (productId: string, variationId: string, payload: object) => {
     const data = new FormData()
     data.append('request', new Blob([JSON.stringify(payload)], { type: 'application/json' }))

@@ -2,6 +2,7 @@ import { useState, useEffect, type FormEvent } from 'react'
 import { X } from 'lucide-react'
 import { Stars } from '../../../../components/ui/Stars'
 import { Button } from '../../../../components/ui/Button'
+import { ApiError, isAccountIncompleteError } from '../../../../services/api'
 
 interface ReviewModalProps {
   variant?: string | null
@@ -39,18 +40,18 @@ export function ReviewModal({ variant, onClose, onSubmit }: ReviewModalProps) {
       setError('Selecione uma quantidade de estrelas.')
       return
     }
-    if (!comment.trim()) {
-      setError('Escreva um comentário sobre o produto.')
-      return
-    }
-
     setError('')
     setSubmitting(true)
 
     try {
       await onSubmit(rating, comment.trim())
-    } catch {
-      setError('Não foi possível enviar a avaliação. Confirme se o pedido já foi entregue.')
+    } catch (caught) {
+      if (isAccountIncompleteError(caught)) return
+      setError(caught instanceof ApiError && caught.status === 403
+        ? 'Você poderá avaliar este produto quando seu pedido for entregue.'
+        : caught instanceof ApiError && caught.status === 409
+          ? 'Você já avaliou este produto.'
+          : 'Não foi possível enviar a avaliação. Tente novamente.')
     } finally {
       setSubmitting(false)
     }
@@ -91,7 +92,7 @@ export function ReviewModal({ variant, onClose, onSubmit }: ReviewModalProps) {
 
         <div className="flex flex-col gap-1.5">
           <label htmlFor="review-comment" className="text-sm font-medium text-text/70">
-            Comentário
+            Comentário (opcional)
           </label>
           <textarea
             id="review-comment"
@@ -99,6 +100,7 @@ export function ReviewModal({ variant, onClose, onSubmit }: ReviewModalProps) {
             onChange={(e) => setComment(e.target.value)}
             placeholder="Conte sua experiência com o produto..."
             rows={4}
+            maxLength={500}
             className="border border-primary/20 rounded-lg px-3 py-2 text-sm outline-none focus:border-primary resize-none bg-white"
           />
         </div>
