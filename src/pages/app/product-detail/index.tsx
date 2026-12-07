@@ -10,6 +10,7 @@ import { stores } from '../../../services/stores'
 import { carts } from '../../../services/carts'
 import { favorites } from '../../../services/favorites'
 import { useAuth } from '../../../hooks/useAuth'
+import { trackEvent } from '../../../observability/telemetry'
 
 function firstImage(variation: ProductVariation): ProductImage | null {
   return [...variation.images].sort((left, right) => left.display_order - right.display_order)[0] ?? null
@@ -42,6 +43,7 @@ export function ProductDetail() {
       .then(async loaded => {
         if (!active) return
         const variation = initialVariation(loaded)
+        trackEvent('product_viewed', { variations: loaded.variations.length, favorite: loaded.is_favorite === true })
         setProduct(loaded)
         setSelectedVariation(variation)
         setSelectedImage(variation ? firstImage(variation) : null)

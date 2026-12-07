@@ -3,6 +3,7 @@ import { OidcClient } from '../auth/oidc'
 import { ApiError } from '../services/api'
 import { api, setApiAccessToken } from '../services'
 import { AuthContext, type SessionUser } from './authContext'
+import { setAudience, trackEvent } from '../observability/telemetry'
 
 type AccountResponse = { first_name: string; last_name: string; email: string }
 type Claims = { given_name?: string; family_name?: string; email?: string; preferred_username?: string; realm_access?: { roles?: string[] }; resource_access?: Record<string, { roles?: string[] }> }
@@ -83,9 +84,14 @@ async function establishSession(token: string): Promise<SessionUser> {
 }
 
 let initialization: Promise<SessionUser | null> | null = null
+// Redirect de re-login silencioso (prompt=none) já disparado nesta carga: o
+// RequireSession ainda chama login() em seguida, mas não é um login do usuário.
+let silentLoginPending = false
 
 async function initialize(): Promise<SessionUser | null> {
   if (window.location.pathname === '/auth/callback') {
+    // Com sessão prévia na aba, o callback vem do re-login silencioso (prompt=none).
+    const mode = window.sessionStorage.getItem('atelie.auth.has-session') ? 'silent' : 'interactive'
     const result = await oidc.callback(window.location.href)
     if (result.error === 'login_required') {
       window.sessionStorage.removeItem('atelie.auth.has-session')
@@ -101,11 +107,13 @@ async function initialize(): Promise<SessionUser | null> {
     }
     if (result.error || !result.accessToken) throw new Error('Autenticação não concluída')
     const session = await establishSession(result.accessToken)
+    trackEvent('login_completed', { mode, account_incomplete: session.accountIncomplete })
     window.sessionStorage.removeItem(CALLBACK_RETRY_KEY)
     window.history.replaceState(null, '', result.returnTo)
     return session
   }
   if (window.sessionStorage.getItem('atelie.auth.has-session')) {
+    silentLoginPending = true
     await oidc.login(window.location.pathname + window.location.search, undefined, 'none')
   }
   return null
@@ -127,6 +135,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setApiAccessToken(null)
       window.sessionStorage.removeItem('atelie.auth.has-session')
       if (window.location.pathname === '/auth/callback') {
+        trackEvent('login_failed', { status: error instanceof ApiError ? error.status : 'auth' })
         window.history.replaceState(null, '', '/auth/callback')
       }
       if (active) {
@@ -137,6 +146,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
     return () => { active = false }
   }, [])
+
+  useEffect(() => { setAudience(user?.roles ?? null) }, [user])
 
   useEffect(() => {
     if (!user) return
@@ -156,9 +167,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer)
   }, [user])
 
-  const login = useCallback((returnTo?: string, provider?: 'google') => oidc.login(returnTo ?? window.location.pathname, provider), [])
-  const register = useCallback(() => oidc.login('/', undefined, undefined, 'registrations'), [])
-  const logout = useCallback(() => { setUser(null); setApiAccessToken(null); window.sessionStorage.removeItem('atelie.auth.has-session'); oidc.logout() }, [])
+  const login = useCallback((returnTo?: string, provider?: 'google') => {
+    if (!silentLoginPending) trackEvent('login_started', { provider: provider ?? 'password' })
+    return oidc.login(returnTo ?? window.location.pathname, provider)
+  }, [])
+  const register = useCallback(() => {
+    trackEvent('signup_started')
+    return oidc.login('/', undefined, undefined, 'registrations')
+  }, [])
+  const logout = useCallback(() => { trackEvent('logout'); setUser(null); setApiAccessToken(null); window.sessionStorage.removeItem('atelie.auth.has-session'); oidc.logout() }, [])
   const refreshSession = useCallback(async () => {
     const token = await oidc.refresh()
     if (!token) throw new Error('Não foi possível renovar a sessão')

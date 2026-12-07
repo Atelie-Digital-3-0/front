@@ -1,4 +1,5 @@
 import { api } from './index'
+import { trackOnSuccess } from '../observability/telemetry'
 import { storeFormData } from './storeFormData'
 
 export type StoreCategory = { id: string; name: string }
@@ -12,7 +13,8 @@ export const stores = {
   categories: () => api.get<StoreCategory[]>('/api/stores/categories'),
   mine: () => api.get<Store>('/api/stores/me'),
   get: (id: string) => api.get<Store>(`/api/stores/${encodeURIComponent(id)}`),
-  create: (request: StoreInput, image: File, banner: File) => api.post<Store>('/api/stores', storeFormData(request, image, banner)),
+  create: (request: StoreInput, image: File, banner: File) => trackOnSuccess(
+    api.post<Store>('/api/stores', storeFormData(request, image, banner)), 'artisan_store_created'),
   update: (id: string, request: StoreUpdate, image?: File | null, banner?: File | null) =>
     api.patch<Store>(`/api/stores/${encodeURIComponent(id)}`, storeFormData(request, image, banner)),
 }

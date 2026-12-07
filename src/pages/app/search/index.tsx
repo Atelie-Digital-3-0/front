@@ -4,6 +4,14 @@ import { ProductCard } from '../../../components/ui/ProductCard'
 import { products, type Product } from '../../../services/products'
 import { stores } from '../../../services/stores'
 import { Pagination } from '../../../components/ui/Pagination'
+import { trackEvent } from '../../../observability/telemetry'
+
+function resultsBucket(total: number): string {
+  if (total === 0) return '0'
+  if (total <= 10) return '1-10'
+  if (total <= 50) return '11-50'
+  return '50+'
+}
 
 export function SearchPage() {
   const [searchParams] = useSearchParams()
@@ -22,7 +30,13 @@ export function SearchPage() {
     if (query) params.set('q', query)
     if (categoryId) params.set('categoryId', categoryId)
     products.search(params).then(result => {
-      if (active) { setItems(result.content); setTotal(result.total_elements); setTotalPages(result.total_pages); setError('') }
+      if (!active) return
+      setItems(result.content); setTotal(result.total_elements); setTotalPages(result.total_pages); setError('')
+      // Nunca o termo digitado (pode conter PII): só o tipo de busca e se achou algo.
+      trackEvent('search_performed', {
+        has_query: Boolean(query), has_category: Boolean(categoryId), page,
+        results: resultsBucket(result.total_elements),
+      })
     }).catch(() => { if (active) setError('Não foi possível buscar os produtos.') })
     return () => { active = false }
   }, [query, categoryId, page])

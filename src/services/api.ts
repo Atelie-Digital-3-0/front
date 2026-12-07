@@ -35,16 +35,24 @@ export class ApiError extends Error {
 
 export type ApiResult<T> = { status: number; data: T; traceId: string | null }
 
+/**
+ * Observador de cada requisição (telemetria). `status` 0 = falha de rede/CORS.
+ * `path` é só o pathname, sem query string.
+ */
+export type ApiRequestObserver = (info: { method: string; path: string; status: number; durationMs: number }) => void
+
 export class ApiClient {
   private readonly origin: string
   private readonly base: string
   private readonly token: () => string | null
   private readonly transport: typeof fetch
+  private readonly observer?: ApiRequestObserver
 
   constructor(
     baseUrl: string,
     token: () => string | null,
     transport: typeof fetch = fetch,
+    observer?: ApiRequestObserver,
   ) {
     const url = new URL(baseUrl)
     if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Origem da API inválida')
@@ -52,6 +60,14 @@ export class ApiClient {
     this.base = url.href.replace(/\/+$/, '')
     this.token = token
     this.transport = transport.bind(globalThis)
+    this.observer = observer
+  }
+
+  private observe(method: string, url: string, status: number, startedAt: number) {
+    if (!this.observer) return
+    try {
+      this.observer({ method, path: new URL(url).pathname, status, durationMs: performance.now() - startedAt })
+    } catch { /* telemetria nunca interrompe a requisição */ }
   }
 
   private url(path: string): string {
@@ -73,7 +89,16 @@ export class ApiClient {
       headers.set('Content-Type', 'application/json')
       payload = JSON.stringify(body)
     }
-    const response = await this.transport(this.url(path), { method, headers, body: payload })
+    const target = this.url(path)
+    const startedAt = performance.now()
+    let response: Response
+    try {
+      response = await this.transport(target, { method, headers, body: payload })
+    } catch (error) {
+      this.observe(method, target, 0, startedAt)
+      throw error
+    }
+    this.observe(method, target, response.status, startedAt)
     const traceId = response.headers.get('X-Trace-Id')
     const hasBody = response.status !== 204 && response.status !== 205
     const isJson = response.headers.get('Content-Type')?.includes('application/json')

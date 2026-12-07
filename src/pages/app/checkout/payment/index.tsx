@@ -5,6 +5,7 @@ import QRCode from 'qrcode'
 import { Button } from '../../../../components/ui/Button'
 import { checkouts, type CheckoutView } from '../../../../services/checkouts'
 import { carts } from '../../../../services/carts'
+import { trackEvent } from '../../../../observability/telemetry'
 
 type PaymentState = { checkout?: CheckoutView; total?: number }
 
@@ -35,6 +36,7 @@ export function PaymentPage() {
     let active = true
     let timer: number | undefined
     let checking = false
+    let lastStatus: string | null = null
     async function checkStatus() {
       if (!active || checking) return
       checking = true
@@ -43,6 +45,11 @@ export function PaymentPage() {
         if (!active) return
         setCheckout(current)
         setError('')
+        if (current.payment_status !== lastStatus) {
+          // Só transições (não cada polling): funil PENDING → PAID/EXPIRED/FAILED.
+          trackEvent('payment_status_changed', { status: current.payment_status, from: lastStatus ?? 'none' })
+          lastStatus = current.payment_status
+        }
         if (current.payment_status === 'PAID') {
           void carts.clear().catch(() => {})
           navigate(`/checkout/success/${current.checkout_id}`, { replace: true })

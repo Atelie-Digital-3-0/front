@@ -71,3 +71,20 @@ export default defineConfig([
   },
 ])
 ```
+
+## Observabilidade (Grafana Faro / RUM)
+
+A telemetria do browser fica em `src/observability/` e é desligada por padrão: sem `VITE_OBS_FARO_URL` nada é carregado nem enviado.
+
+| Variável | Uso |
+|---|---|
+| `VITE_OBS_FARO_URL` | Endpoint do coletor Faro no Alloy da stack de observabilidade (ex.: `http://localhost:12347/collect`). |
+| `VITE_OBS_FARO_API_KEY` | Mesmo valor de `FARO_API_KEY` da stack. |
+| `VITE_OBS_ENVIRONMENT` | `dev`, `staging` ou `prod` (padrão: `prod` no build e `dev` no `npm run dev`). |
+| `VITE_OBS_FARO_SAMPLE_RATE` | Fração de sessões amostradas, de `0` a `1` (padrão `1`). |
+
+O que é enviado: Web Vitals, exceções JS, `console.warn`/`console.error`, cada chamada da API (`api_request`, com método, rota-modelo como `/api/products/:id`, status e duração), eventos de negócio (domínio `atelie`) e traces das chamadas `fetch` com `traceparent` propagado ao `atelie-core`.
+
+Privacidade (LGPD): `privacy.ts` remove CPF, CNPJ, e-mail, JWT, Bearer e valores de query string de todo item antes do envio, e IDs nunca viram dimensão. O usuário é identificado só pelo perfil (`anonymous`, `customer` ou `artisan`). O Alloy aplica a mesma redação como segunda camada.
+
+Os dashboards ficam no repositório `observability` (07 · Frontend RUM e 11 · Frontend atelie-web). Os testes das funções de privacidade e do observador da API rodam com `npm test`.

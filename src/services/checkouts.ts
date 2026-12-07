@@ -1,4 +1,5 @@
 import { api } from './index'
+import { trackOnSuccess } from '../observability/telemetry'
 
 export type CheckoutItem = { product_id: string; sku_id: string; quantity: number }
 export type ShippingOption = {
@@ -17,9 +18,11 @@ export type CheckoutView = {
 
 export const checkouts = {
   quote: (addressId: string, items: CheckoutItem[]) =>
-    api.post<ShippingOption[]>('/api/orders/checkouts/quotes', { address_id: addressId, items }),
+    trackOnSuccess(api.post<ShippingOption[]>('/api/orders/checkouts/quotes', { address_id: addressId, items }),
+      'checkout_started', options => ({ items: items.length, shipping_options: options.length })),
   create: (request: CheckoutRequest, key: string) =>
-    api.postResult<CheckoutView>('/api/orders/checkouts', request, { 'Idempotency-Key': key }),
+    trackOnSuccess(api.postResult<CheckoutView>('/api/orders/checkouts', request, { 'Idempotency-Key': key }),
+      'checkout_created', ({ data }) => ({ payment_status: data.payment_status, items: request.items.length, stores: request.shipping_selections.length })),
   get: (id: string) => api.get<CheckoutView>(`/api/orders/checkouts/${encodeURIComponent(id)}`),
   cancel: (id: string) => api.post<'CREATING' | 'PENDING_PAYMENT' | 'CANCEL_REQUESTED' | 'PAID' | 'CANCELLED'>(
     `/api/orders/checkouts/${encodeURIComponent(id)}/cancel`),
