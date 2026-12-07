@@ -8,15 +8,19 @@ import { carts, type Cart } from '../../../../services/carts'
 import { checkouts, type ShippingOption, type CheckoutItem } from '../../../../services/checkouts'
 import { ApiError } from '../../../../services/api'
 import { friendlyError } from '../../../../services/errorMessages'
+import { sharedShippingOptions } from '../../../../services/sharedShipping'
+import { useToast } from '../../../../providers/toastContext'
 
 
 export function ShippingPage() {
   const navigate = useNavigate()
+  const notify = useToast()
   const [addresses, setAddresses] = useState<AddressResponse[]>([])
   const [cart, setCart] = useState<Cart | null>(null)
   const [selectedAddress, setSelectedAddress] = useState('')
   const [shippingOptions, setShippingOptions] = useState<ShippingOption[]>([])
-  const [selectedShipping, setSelectedShipping] = useState<Record<string, string>>({})
+  const [quotesLoaded, setQuotesLoaded] = useState(false)
+  const [selectedShipping, setSelectedShipping] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -39,7 +43,7 @@ export function ShippingPage() {
     let active = true
     const items: CheckoutItem[] = cart.items.map(item => ({ product_id: item.product_id, sku_id: item.product_variant_id, quantity: item.quantity }))
     checkouts.quote(selectedAddress, items).then(options => {
-      if (active) { setShippingOptions(options); setError('') }
+      if (active) { setShippingOptions(options); setQuotesLoaded(true); setError('') }
     }).catch(caught => {
       if (active) setError(caught instanceof ApiError ? caught.message : 'Não foi possível cotar o frete.')
     })
@@ -47,13 +51,13 @@ export function ShippingPage() {
   }, [selectedAddress, cart])
 
   const stores = [...new Set(cart?.items.map(item => item.store_id) ?? [])]
-  const selectedOptions = stores.map(storeId => shippingOptions.find(option => option.store_id === storeId && option.quote_id === selectedShipping[storeId]))
-  const shippingPrice = selectedOptions.every(Boolean)
-    ? selectedOptions.reduce((sum, option) => sum + (option?.price_in_cents ?? 0), 0) / 100 : null
+  const sharedOptions = sharedShippingOptions(shippingOptions, stores)
+  const selectedOption = sharedOptions.find(option => `${option.service_id}\u0000${option.carrier}` === selectedShipping)
+  const shippingPrice = selectedOption ? selectedOption.price_in_cents / 100 : null
 
   async function handleFinalizarCompra() {
-    if (!cart || !selectedAddress || selectedOptions.some(option => !option) || submitting) {
-      setError('Selecione uma opção de frete para cada loja.')
+    if (!cart || !selectedAddress || !selectedOption || submitting) {
+      notify('warning', 'Selecione um frete disponível para todas as lojas.')
       return
     }
     setSubmitting(true); setError('')
@@ -61,18 +65,14 @@ export function ShippingPage() {
       const request = {
         address_id: selectedAddress,
         items: cart.items.map(item => ({ product_id: item.product_id, sku_id: item.product_variant_id, quantity: item.quantity })),
-        shipping_selections: selectedOptions.map(option => ({
-          store_id: option!.store_id,
-          quote_id: option!.quote_id,
-          service_id: option!.service_id,
-        })),
+        shipping_selections: selectedOption.selections,
       }
       const result = await checkouts.create(request, idempotencyKey.current)
       navigate(`/checkout/payment/${encodeURIComponent(result.data.checkout_id)}`, {
         state: { checkout: result.data, total: (cart.total_price + (shippingPrice ?? 0)) },
       })
     } catch (caught) {
-      setError(friendlyError(caught, 'Não foi possível criar o checkout. Confira os dados e tente novamente.'))
+      notify('error', friendlyError(caught, 'Não foi possível criar o checkout. Confira os dados e tente novamente.'))
     } finally {
       setSubmitting(false)
     }
@@ -106,7 +106,7 @@ export function ShippingPage() {
                   name="address"
                   value={address.id}
                   checked={selectedAddress === address.id}
-                  onChange={() => { setSelectedAddress(address.id); setShippingOptions([]); setSelectedShipping({}) }}
+                  onChange={() => { setSelectedAddress(address.id); setShippingOptions([]); setSelectedShipping(''); setQuotesLoaded(false) }}
                   className="accent-primary mt-0.5"
                 />
                 <div className="flex flex-col gap-0.5 flex-1 min-w-0">
@@ -144,16 +144,19 @@ export function ShippingPage() {
 
         <div className="bg-card rounded-2xl p-4 lg:p-6 flex flex-col gap-4">
           <h3 className="text-center font-semibold text-text/90 text-lg lg:text-xl">
-            Selecione o Frete
+            Selecione um frete para toda a compra
           </h3>
 
           <div className="flex flex-col gap-3">
-            {shippingOptions.map(option => (
+            {quotesLoaded && sharedOptions.length === 0 && <p role="alert" className="text-sm text-danger">
+              Nenhum serviço de frete atende a todas as lojas deste pedido. Ajuste o carrinho ou tente outro endereço.
+            </p>}
+            {sharedOptions.map(option => (
               <label
-                key={option.quote_id}
+                key={`${option.service_id}\u0000${option.carrier}`}
                 className={`
                   flex items-start gap-3 p-3 lg:p-4 rounded-xl border-2 cursor-pointer transition-colors
-                  ${selectedShipping[option.store_id] === option.quote_id
+                  ${selectedShipping === `${option.service_id}\u0000${option.carrier}`
                     ? 'border-primary bg-primary/5'
                     : 'border-primary/10 hover:border-primary/30'
                   }
@@ -161,10 +164,10 @@ export function ShippingPage() {
               >
                 <input
                   type="radio"
-                  name={`shipping-${option.store_id}`}
-                  value={option.quote_id}
-                  checked={selectedShipping[option.store_id] === option.quote_id}
-                  onChange={() => setSelectedShipping(previous => ({ ...previous, [option.store_id]: option.quote_id }))}
+                  name="shipping"
+                  value={`${option.service_id}\u0000${option.carrier}`}
+                  checked={selectedShipping === `${option.service_id}\u0000${option.carrier}`}
+                  onChange={() => setSelectedShipping(`${option.service_id}\u0000${option.carrier}`)}
                   className="accent-primary mt-0.5"
                 />
                 <div className="flex-1 min-w-0">
@@ -178,7 +181,9 @@ export function ShippingPage() {
                     </span>
                   </div>
                   <p className="text-xs text-text/50 mt-0.5">
-                    Prazo informado: {option.delivery_days} dias. Loja {option.store_id.slice(0, 8)}.
+                    {option.service_id === 'fallback-25'
+                      ? 'A Melhor Envio está indisponível. O prazo será confirmado após a geração da etiqueta.'
+                      : `Prazo estimado para receber todos os itens: até ${option.delivery_days} dias.`}
                   </p>
                 </div>
               </label>

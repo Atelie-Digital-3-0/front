@@ -8,9 +8,11 @@ import { products } from '../../../services/products'
 import { stores } from '../../../services/stores'
 import { ApiError } from '../../../services/api'
 import {OrderSummary} from './components/OrderSummary'
+import { useToast } from '../../../providers/toastContext'
 
 export function CartPage() {
   const navigate = useNavigate()
+  const notify = useToast()
   const [cart, setCart] = useState<Cart | null>(null)
   const [items, setItems] = useState<CartItemDisplay[]>([])
   const [error, setError] = useState('')
@@ -43,13 +45,14 @@ export function CartPage() {
 
   async function change(variantId: string, quantity: number | null) {
     if (busy) return
-    setBusy(true); setError('')
+    setBusy(true)
     try {
       if (quantity === null) await carts.remove(variantId)
       else await carts.setQuantity(variantId, quantity)
       await reload()
+      if (quantity === null) notify('success', 'Produto removido do carrinho.')
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Não foi possível atualizar o carrinho.')
+      notify('error', caught instanceof ApiError ? caught.message : 'Não foi possível atualizar o carrinho.')
     } finally { setBusy(false) }
   }
 
@@ -76,7 +79,7 @@ export function CartPage() {
     <div className="flex flex-col lg:flex-row gap-4 lg:gap-6 items-start w-full">
 
       {/* Lista */}
-      <div className="flex-1 bg-card rounded-2xl p-4 lg:p-6 w-full">
+      <div className="flex-1 min-w-0 bg-card rounded-2xl p-4 lg:p-6 w-full lg:w-auto">
         {error && <p role="alert" className="text-sm text-danger">{error}</p>}
         {cart?.removed_items.length ? <p className="text-sm text-warning">{cart.removed_items.length} item(ns) indisponível(is) foram removidos do carrinho.</p> : null}
         <div className="flex items-center justify-between mb-4">
@@ -99,7 +102,7 @@ export function CartPage() {
         <OrderSummary
           subtotal={subtotal}
           shipping={null}
-          onContinue={() => { if (canCheckout && !busy) navigate('/checkout/shipping'); else setError('Revise os itens com preço alterado ou estoque insuficiente antes de continuar.') }}
+          onContinue={() => { if (canCheckout && !busy) navigate('/checkout/shipping'); else notify('warning', 'Revise os itens com preço alterado ou estoque insuficiente antes de continuar.') }}
           onAddProducts={() => navigate('/')}
         />
       </div>
