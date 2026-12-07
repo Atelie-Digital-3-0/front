@@ -6,6 +6,8 @@ import { Input } from '../../../components/ui/Input'
 import { accounts, type AddressPayload, type AddressResponse } from '../../../services/accounts'
 import { ApiError } from '../../../services/api'
 import { formatCEP, unformatCEP } from '../../../utils/formatters'
+import { useToast } from '../../../providers/toastContext'
+import { ConfirmModal } from '../../../components/ui/ConfirmModal'
 
 const EMPTY_ADDRESS: AddressPayload = {
   street: '', number: '', complement: '', neighborhood: '', city: '', state: '', zip_code: '', main: false,
@@ -21,12 +23,15 @@ async function loadAddresses(): Promise<AddressResponse[]> {
 }
 
 export function AddressTab() {
+  const notify = useToast()
   const [addresses, setAddresses] = useState<AddressResponse[]>([])
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<AddressPayload>(EMPTY_ADDRESS)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<AddressResponse | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -45,12 +50,16 @@ export function AddressTab() {
   }
 
   async function remove(row: AddressResponse) {
-    if (!window.confirm('Excluir este endereço?')) return
+    if (deleting) return
+    setDeleting(true)
     setError('')
     try {
       await accounts.deleteAddress(row.id)
       setAddresses(await loadAddresses())
-    } catch (caught) { setError(caught instanceof ApiError ? caught.message : 'Não foi possível excluir o endereço.') }
+      setDeleteTarget(null)
+      notify('success', 'Endereço excluído.')
+    } catch (caught) { notify('error', caught instanceof ApiError ? caught.message : 'Não foi possível excluir o endereço.') }
+    finally { setDeleting(false) }
   }
 
   const columns = [
@@ -65,7 +74,7 @@ export function AddressTab() {
     { key: 'zip_code', label: 'CEP', render: (row: AddressResponse) => <span>{formatCEP(row.zip_code)}</span> },
     { key: 'actions', label: 'Ações', render: (row: AddressResponse) => <div className="flex items-center gap-3">
       <button aria-label="Editar" onClick={() => edit(row)} className="text-warning hover:text-warning/70 transition-colors"><Pencil size={16} /></button>
-      <button aria-label="Excluir" onClick={() => void remove(row)} className="text-danger hover:text-danger-dark transition-colors"><Trash2 size={16} /></button>
+      <button aria-label="Excluir" onClick={() => setDeleteTarget(row)} className="text-danger hover:text-danger-dark transition-colors"><Trash2 size={16} /></button>
     </div> },
   ]
 
@@ -87,18 +96,22 @@ export function AddressTab() {
       else await accounts.createAddress(payload)
       setAddresses(await loadAddresses())
       setShowForm(false); setEditingId(null); setForm(EMPTY_ADDRESS)
-    } catch (caught) { setError(caught instanceof ApiError ? caught.message : 'Não foi possível salvar o endereço.') }
+      notify('success', editingId ? 'Endereço atualizado.' : 'Endereço cadastrado.')
+    } catch (caught) { notify('error', caught instanceof ApiError ? caught.message : 'Não foi possível salvar o endereço.') }
     finally { setSaving(false) }
   }
 
   return <div className="flex flex-col gap-4">
+    <ConfirmModal isOpen={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)}
+      onConfirm={() => { if (deleteTarget) void remove(deleteTarget) }}
+      title="Excluir endereço" message="Deseja excluir este endereço?" confirmText="Excluir" isConfirming={deleting} />
     <Table columns={columns} data={addresses} emptyMessage="Nenhum endereço cadastrado" />
     {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     {showForm ? <div className="bg-card rounded-2xl p-6">
       <h3 className="font-title text-lg text-primary mb-4">{editingId ? 'Editar Endereço' : 'Novo Endereço'}</h3>
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <div className="grid grid-cols-2 gap-3">
-          <Input label="CEP" name="zip_code" value={form.zip_code} onChange={handleChange} placeholder="59965-000" maxLength={9} required />
+          <Input label="CEP" name="zip_code" value={formatCEP(form.zip_code)} onChange={handleChange} placeholder="59965-000" inputMode="numeric" maxLength={9} required />
           <Input label="Número" name="number" value={form.number} onChange={handleChange} placeholder="442" required />
         </div>
         <Input label="Rua" name="street" value={form.street} onChange={handleChange} placeholder="Rua das Araucarias" required />

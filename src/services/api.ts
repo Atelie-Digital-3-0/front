@@ -33,6 +33,10 @@ export class ApiError extends Error {
   }
 }
 
+export function isAccountIncompleteError(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === 403 && error.rawMessage === 'ACCOUNT_INCOMPLETE'
+}
+
 export type ApiResult<T> = { status: number; data: T; traceId: string | null }
 
 export class ApiClient {
@@ -82,12 +86,25 @@ export class ApiClient {
       const message = typeof data === 'object' && data !== null && 'message' in data && typeof data.message === 'string'
         ? data.message
         : `Falha na requisição (${response.status})`
+      if (response.status === 403 && message === 'ACCOUNT_INCOMPLETE' && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('atelie:account-incomplete'))
+      }
       throw new ApiError(response.status, message, traceId)
     }
     return { status: response.status, data: data as T, traceId }
   }
 
   async get<T>(path: string): Promise<T> { return (await this.requestResult<T>('GET', path)).data }
+  async stream(path: string, signal: AbortSignal): Promise<Response> {
+    const headers = new Headers({ Accept: 'text/event-stream' })
+    const accessToken = this.token()
+    if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
+    const response = await this.transport(this.url(path), { headers, signal })
+    if (!response.ok || !response.body || !response.headers.get('Content-Type')?.includes('text/event-stream')) {
+      throw new Error(`Falha na conexão de eventos (${response.status})`)
+    }
+    return response
+  }
   async post<T>(path: string, body?: unknown, headers?: HeadersInit): Promise<T> {
     return (await this.postResult<T>(path, body, headers)).data
   }
@@ -97,4 +114,5 @@ export class ApiClient {
   async put<T>(path: string, body: unknown): Promise<T> { return (await this.requestResult<T>('PUT', path, body)).data }
   async patch<T>(path: string, body: unknown): Promise<T> { return (await this.requestResult<T>('PATCH', path, body)).data }
   async delete(path: string): Promise<void> { await this.requestResult<void>('DELETE', path) }
+  async deleteResult<T>(path: string): Promise<T> { return (await this.requestResult<T>('DELETE', path)).data }
 }

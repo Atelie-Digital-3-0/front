@@ -22,6 +22,33 @@ test('gera fluxo PKCE S256 com estado e destino interno', async () => {
   assert.ok(url.searchParams.get('code_challenge'))
 })
 
+test('solicita nova autenticação antes de um saque', async () => {
+  const { client, urls } = fixture()
+  await client.login('/artisan/wallet', undefined, 'login')
+  const url = new URL(urls[0])
+  assert.equal(url.searchParams.get('prompt'), 'login')
+  assert.equal(url.searchParams.get('max_age'), '0')
+})
+
+test('logout invalida o token e retorna à origem a partir de rota interna', async () => {
+  const previousWindow = globalThis.window
+  globalThis.window = { location: { origin: 'https://web.example.test', pathname: '/artisan/orders' } }
+  try {
+    const { client, urls } = fixture(async () => new Response(JSON.stringify({
+      access_token: 'access', refresh_token: 'refresh', id_token: 'id-token', expires_in: 300,
+    }), { status: 200 }))
+    await client.login('/artisan/orders')
+    const state = new URL(urls[0]).searchParams.get('state')
+    await client.callback(`https://web.example.test/auth/callback?code=x&state=${state}`)
+    assert.equal(client.token, 'access')
+    client.logout()
+    assert.equal(client.token, null)
+    const logoutUrl = new URL(urls.at(-1))
+    assert.equal(logoutUrl.pathname, '/realms/atelie/protocol/openid-connect/logout')
+    assert.equal(logoutUrl.searchParams.get('post_logout_redirect_uri'), 'https://web.example.test/')
+  } finally { globalThis.window = previousWindow }
+})
+
 test('ignora duas chamadas simultâneas de login para preservar o estado PKCE', async () => {
   const { client, storage, urls } = fixture()
   await Promise.all([client.login('/orders/list'), client.login('/orders/list')])

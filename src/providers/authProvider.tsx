@@ -4,7 +4,7 @@ import { ApiError } from '../services/api'
 import { api, setApiAccessToken } from '../services'
 import { AuthContext, type SessionUser } from './authContext'
 
-type AccountResponse = { first_name: string; last_name: string; email: string }
+type AccountResponse = { first_name: string; last_name: string; email: string; profile_image_url: string | null }
 type Claims = { given_name?: string; family_name?: string; email?: string; preferred_username?: string; realm_access?: { roles?: string[] }; resource_access?: Record<string, { roles?: string[] }> }
 const CALLBACK_RETRY_KEY = 'atelie.auth.callback-retry'
 const wait = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms))
@@ -39,6 +39,7 @@ async function validateSession(token: string): Promise<SessionUser> {
         name: [account.first_name, account.last_name].filter(Boolean).join(' ') || tokenClaims.given_name || 'Usuário',
         roles, accountIncomplete: false, firstName: account.first_name ?? '',
         lastName: account.last_name ?? '', email: account.email ?? tokenClaims.email ?? '',
+        profileImageUrl: account.profile_image_url,
       }
     } catch (error) {
       const status = error instanceof ApiError ? error.status : null
@@ -102,7 +103,10 @@ async function initialize(): Promise<SessionUser | null> {
     if (result.error || !result.accessToken) throw new Error('Autenticação não concluída')
     const session = await establishSession(result.accessToken)
     window.sessionStorage.removeItem(CALLBACK_RETRY_KEY)
-    window.history.replaceState(null, '', result.returnTo)
+    if (session.accountIncomplete && result.returnTo !== '/profile') {
+      window.sessionStorage.setItem('atelie.account-completion-notice', '1')
+    }
+    window.history.replaceState(null, '', session.accountIncomplete ? '/profile' : result.returnTo)
     return session
   }
   if (window.sessionStorage.getItem('atelie.auth.has-session')) {
@@ -114,6 +118,7 @@ async function initialize(): Promise<SessionUser | null> {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const [isLoggingOut, setIsLoggingOut] = useState(false)
   const [authError, setAuthError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -157,13 +162,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user])
 
   const login = useCallback((returnTo?: string, provider?: 'google') => oidc.login(returnTo ?? window.location.pathname, provider), [])
-  const register = useCallback(() => oidc.login('/', undefined, undefined, 'registrations'), [])
-  const logout = useCallback(() => { setUser(null); setApiAccessToken(null); window.sessionStorage.removeItem('atelie.auth.has-session'); oidc.logout() }, [])
+  const register = useCallback(() => oidc.login('/profile', undefined, undefined, 'registrations'), [])
+  const logout = useCallback(() => {
+    setIsLoggingOut(true)
+    setUser(null); setApiAccessToken(null)
+    window.sessionStorage.removeItem('atelie.auth.has-session')
+    window.sessionStorage.removeItem('atelie.wallet.pending-withdrawal')
+    oidc.logout()
+  }, [])
   const refreshSession = useCallback(async () => {
     const token = await oidc.refresh()
     if (!token) throw new Error('Não foi possível renovar a sessão')
-    setUser(await validateSession(token))
+    const refreshed = await validateSession(token)
+    setUser(refreshed)
+    return refreshed
+  }, [])
+  const reauthenticate = useCallback((returnTo: string) => oidc.login(returnTo, undefined, 'login'), [])
+  const setProfileImageUrl = useCallback((url: string | null) => {
+    setUser(current => current ? { ...current, profileImageUrl: url } : current)
+  }, [])
+  const markAccountIncomplete = useCallback(() => {
+    setUser(current => current ? { ...current, accountIncomplete: true } : current)
   }, [])
 
-  return <AuthContext.Provider value={{ user, isLoading, authError, login, register, logout, refreshSession }}>{children}</AuthContext.Provider>
+  return <AuthContext.Provider value={{ user, isLoading, isLoggingOut, authError, login, register, logout, refreshSession, reauthenticate, setProfileImageUrl, markAccountIncomplete }}>{children}</AuthContext.Provider>
 }

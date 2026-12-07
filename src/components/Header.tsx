@@ -1,6 +1,6 @@
 import { ShoppingCart, Heart, Store, User, ChevronDown, Menu, UserCircle, Package, LogOut } from 'lucide-react'
 import { Search } from './ui/Search'
-import {useNavigate, Link} from 'react-router-dom'
+import {useNavigate, Link, useLocation} from 'react-router-dom'
 import { useState, useRef, useEffect } from 'react'
 import { useAuth } from '../hooks/useAuth'
 import { stores, type StoreCategory } from '../services/stores'
@@ -18,6 +18,7 @@ const NAV_ICONS = [
 export function Header({ username = 'Usuário' }: HeaderProps) {
   const { user, login, logout } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
   const [query, setQuery]= useState('')
   const [isProfileOpen, setIsProfileOpen] = useState(false)
   const [categories, setCategories] = useState<StoreCategory[]>([])
@@ -27,12 +28,17 @@ export function Header({ username = 'Usuário' }: HeaderProps) {
   function handleSearch(e:  React.SubmitEvent<HTMLFormElement>){
     e.preventDefault()
     if(query.trim()){
-      navigate(`search?q=${encodeURIComponent(query.trim())}`)
+      const params = new URLSearchParams()
+      const categoryId = new URLSearchParams(location.search).get('categoryId')
+      if (categoryId && location.pathname === '/search') params.set('categoryId', categoryId)
+      params.set('q', query.trim())
+      navigate(`/search?${params.toString()}`)
     }
   }
 
   function handleLogout() {
     setIsProfileOpen(false)
+    navigate('/', { replace: true })
     logout()
   }
 
@@ -84,7 +90,9 @@ export function Header({ username = 'Usuário' }: HeaderProps) {
                 aria-label="Perfil"
                 className="flex items-center gap-1.5 hover:text-primary-dark transition-colors cursor-pointer"
               >
-                <User size={22}  />
+                {user?.profileImageUrl
+                  ? <img src={user.profileImageUrl} alt="" className="h-8 w-8 rounded-full object-cover" />
+                  : <User size={22} />}
                 <span className="hidden sm:inline text-sm">{user ? user.name || username : 'Entrar'}</span>
                 {user && <ChevronDown className="hidden sm:block" size={15} />}
               </button>
@@ -108,13 +116,13 @@ export function Header({ username = 'Usuário' }: HeaderProps) {
                     <Package size={18} className='text-primary' />
                     <span className='text-primary'>Meus Pedidos</span>
                   </Link>
-                  
                   <button
+                    type="button"
                     onClick={handleLogout}
                     className="w-full flex items-center gap-2 px-4 py-3 text-sm text-danger hover:bg-red-50 transition-colors border-t border-border cursor-pointer rounded-b-lg"
                   >
-                    <LogOut size={18} className='text-primary' />
-                    <span className='text-primary'>Sair</span>
+                    <LogOut size={18} className="text-primary" />
+                    <span className="text-primary">Sair</span>
                   </button>
                 </div>
               )}
