@@ -4,6 +4,7 @@ import { AppRoutes } from './app-routes'
 import {AuthRoutes} from './auth-routes'
 import {ArtisianRoutes} from './artisian-routes'
 import { RequireSession } from './RequireSession'
+import { AccountCompletionRedirect } from './AccountCompletionRedirect'
 
 
 
@@ -15,6 +16,7 @@ export function Router() {
   
   return (
     <BrowserRouter>
+      <AccountCompletionRedirect />
       <Routes>
         <Route path="/auth/*" element={<AuthRoutes />} />
         <Route element={<RequireSession artisan />}>

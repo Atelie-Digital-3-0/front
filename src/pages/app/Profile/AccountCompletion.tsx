@@ -8,6 +8,8 @@ import { completeAccountPayload, validateCpf, digits, type CompleteAccountInput 
 import { useAuth } from '../../../hooks/useAuth'
 import { accounts, type AccountResponse } from '../../../services/accounts'
 import { friendlyError } from '../../../services/errorMessages'
+import { formatCEP, formatCPF, formatPhone } from '../../../utils/formatters'
+import { useToast } from '../../../providers/toastContext'
 
 const empty: CompleteAccountInput = {
   firstName: '', lastName: '', cellphone: '', dateOfBirth: '', cpf: '',
@@ -15,6 +17,7 @@ const empty: CompleteAccountInput = {
 }
 
 export function AccountCompletion() {
+  const notify = useToast()
   const [form, setForm] = useState<CompleteAccountInput>(empty)
   const [error, setError] = useState('')
   const [isSubmitting, setSubmitting] = useState(false)
@@ -95,6 +98,7 @@ export function AccountCompletion() {
     try {
       await api.put('/api/accounts/me/complete', completeAccountPayload(form))
       await refreshSession()
+      notify('success', 'Cadastro concluído.')
       navigate('/profile', { replace: true })
     } catch (caught) {
       setError(friendlyError(caught, 'Não foi possível completar o cadastro. Tente novamente.'))
@@ -111,12 +115,12 @@ export function AccountCompletion() {
         <Input label="Sobrenome" value={form.lastName} onChange={event => change('lastName', event.target.value)} required />
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <Input label="CPF" value={form.cpf} onChange={event => change('cpf', event.target.value)} required />
-        <Input label="Telefone" type="tel" value={form.cellphone} onChange={event => change('cellphone', event.target.value)} required />
+        <Input label="CPF" value={formatCPF(form.cpf)} onChange={event => change('cpf', formatCPF(event.target.value))} inputMode="numeric" maxLength={14} required />
+        <Input label="Telefone" type="tel" value={formatPhone(form.cellphone)} onChange={event => change('cellphone', formatPhone(event.target.value))} maxLength={15} required />
       </div>
       <Input label="Data de nascimento" type="date" value={form.dateOfBirth} onChange={event => change('dateOfBirth', event.target.value)} required />
       <div className="grid grid-cols-2 gap-3">
-        <Input label="CEP" value={form.address.zipCode} onChange={event => changeAddress('zipCode', event.target.value)} onBlur={() => void lookupCep()} required />
+        <Input label="CEP" value={formatCEP(form.address.zipCode)} onChange={event => changeAddress('zipCode', formatCEP(event.target.value))} onBlur={() => void lookupCep()} inputMode="numeric" maxLength={9} required />
         <Input label="Número" value={form.address.number} onChange={event => changeAddress('number', event.target.value)} required />
       </div>
       <Input label="Rua" value={form.address.street} onChange={event => changeAddress('street', event.target.value)} required />

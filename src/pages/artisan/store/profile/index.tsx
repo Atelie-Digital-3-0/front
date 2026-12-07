@@ -8,7 +8,7 @@ import { ProductCard } from '../../../../components/ui/ProductCard'
 import { Pagination } from '../../../../components/ui/Pagination'
 import {DashboardTabs} from '../../components/DashboardTabs'
 
-export function StoreProfile() {
+export function StoreProfile({ publicView = false }: { publicView?: boolean }) {
   const { id } = useParams()
 
   const [store, setStore] = useState<Store | null>(null)
@@ -37,7 +37,7 @@ export function StoreProfile() {
   return (
     <div className="max-w-6xl mx-auto">
       <div className='mb-4'>
-        <DashboardTabs />
+        {!publicView && <DashboardTabs />}
 
       </div>
      
@@ -78,7 +78,7 @@ export function StoreProfile() {
       <div className="mt-16 md:mt-20 px-6 md:px-10">
         <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
           <div>
-            <h1 className="font-title text-3xl font-bold text-primary">
+            <h1 className="font-title text-3xl font-bold text-primary break-words [overflow-wrap:anywhere]">
               {store.name}
             </h1>
             <p className="text-sm text-text/60 mt-1">
@@ -86,18 +86,18 @@ export function StoreProfile() {
             </p>
           </div>
 
-          <Link to="/artisan/store/edit">
+          {!publicView && <Link to="/artisan/store/edit">
             <Button variant="primary" size="sm">
               Editar Loja
             </Button>
-          </Link>
+          </Link>}
         </div>
 
         {/* Descrição */}
         {store.description && (
           <div className="mt-6 space-y-1.5">
             {store.description.split('\n').map((line, index) => (
-              <p key={index} className="text-sm text-text/80">
+              <p key={index} className="text-sm text-text/80 break-words [overflow-wrap:anywhere]">
                 {line}
               </p>
             ))}

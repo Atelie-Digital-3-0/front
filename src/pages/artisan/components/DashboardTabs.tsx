@@ -6,6 +6,7 @@ const STATIC_TABS = [
   { label: 'Dashboard', path: '/artisan/dashboard' },
   { label: 'Produtos',  path: '/artisan/products' },
   { label: 'Pedidos',   path: '/artisan/orders' },
+  { label: 'Carteira',  path: '/artisan/wallet' },
 ]
 
 export function DashboardTabs() {

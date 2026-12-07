@@ -6,6 +6,9 @@ export type Review = {
   product_id: string
   rating: number
   comment: string | null
+  user_name: string | null
+  user_profile_image_url: string | null
+  variant_name: string | null
 }
 
 export type ReviewList = {
@@ -14,10 +17,16 @@ export type ReviewList = {
   average_rating: number
 }
 
+export type ReviewSummary = {
+  productId: string
+  summary: string
+}
+
 export const reviews = {
   list: (productId: string) => api.get<ReviewList>(`/api/reviews/${encodeURIComponent(productId)}`),
-  create: (productId: string, rating: number, comment: string) =>
-    api.post<Review>(`/api/reviews/${encodeURIComponent(productId)}`, { rating, comment }),
+  summary: (productId: string) => api.get<ReviewSummary>(`/api/products/${encodeURIComponent(productId)}/reviews/summary`),
+  create: (productId: string, rating: number, comment: string, variationId: string) =>
+    api.post<Review>(`/api/reviews/${encodeURIComponent(productId)}`, { rating, comment, variation_id: variationId }),
   update: (productId: string, payload: { rating?: number; comment?: string | null }) =>
     api.patch<Review>(`/api/reviews/${encodeURIComponent(productId)}`, payload),
   remove: (productId: string) => api.delete(`/api/reviews/${encodeURIComponent(productId)}`),

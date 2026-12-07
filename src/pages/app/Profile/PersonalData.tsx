@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Camera } from 'lucide-react'
 import { Input } from '../../../components/ui/Input'
 import { Button } from '../../../components/ui/Button'
 import { accounts, type AccountResponse } from '../../../services/accounts'
 import { ApiError } from '../../../services/api'
 import { formatCPF, formatPhone, unformatPhone } from '../../../utils/formatters'
+import { useToast } from '../../../providers/toastContext'
+import { useAuth } from '../../../hooks/useAuth'
 
 type PersonalDataProps = {
   user: AccountResponse
@@ -12,6 +14,10 @@ type PersonalDataProps = {
 }
 
 export function PersonalData({ user, onUpdated }: PersonalDataProps) {
+  const notify = useToast()
+  const { setProfileImageUrl } = useAuth()
+  const photoInput = useRef<HTMLInputElement>(null)
+  const [photoBusy, setPhotoBusy] = useState(false)
   const [form, setForm] = useState({
     first_name:    user.first_name,
     last_name:     user.last_name,
@@ -22,6 +28,38 @@ export function PersonalData({ user, onUpdated }: PersonalDataProps) {
   })
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+
+  async function uploadPhoto(event: React.ChangeEvent<HTMLInputElement>) {
+    const image = event.target.files?.[0]
+    event.target.value = ''
+    if (!image || photoBusy) return
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(image.type) || image.size > 5 * 1024 * 1024) {
+      notify('warning', 'Escolha uma imagem JPG, PNG ou WebP de até 5 MB.')
+      return
+    }
+    setPhotoBusy(true)
+    try {
+      const updated = await accounts.uploadPhoto(image)
+      onUpdated(updated)
+      setProfileImageUrl(updated.profile_image_url)
+      notify('success', 'Foto de perfil atualizada.')
+    } catch (caught) {
+      notify('error', caught instanceof ApiError ? caught.message : 'Não foi possível enviar a foto.')
+    } finally { setPhotoBusy(false) }
+  }
+
+  async function removePhoto() {
+    if (photoBusy) return
+    setPhotoBusy(true)
+    try {
+      const updated = await accounts.removePhoto()
+      onUpdated(updated)
+      setProfileImageUrl(null)
+      notify('success', 'Foto de perfil removida.')
+    } catch (caught) {
+      notify('error', caught instanceof ApiError ? caught.message : 'Não foi possível remover a foto.')
+    } finally { setPhotoBusy(false) }
+  }
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
     const { name, value } = e.target
@@ -47,8 +85,9 @@ export function PersonalData({ user, onUpdated }: PersonalDataProps) {
         cellphone: unformatPhone(form.cellphone), date_of_birth: form.date_of_birth, bio: form.bio,
       })
       onUpdated(updated)
+      notify('success', 'Perfil atualizado.')
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : 'Não foi possível atualizar o perfil.')
+      notify('error', caught instanceof ApiError ? caught.message : 'Não foi possível atualizar o perfil.')
     } finally { setSaving(false) }
   }
 
@@ -59,23 +98,25 @@ export function PersonalData({ user, onUpdated }: PersonalDataProps) {
       <div className="flex items-center gap-4">
         <div className="relative">
           <div className="w-32 h-32 rounded-full bg-surface overflow-hidden flex items-center justify-center">
-            <Camera size={48} className="text-primary/30" />
+            {user.profile_image_url
+              ? <img src={user.profile_image_url} alt="Sua foto de perfil" className="h-full w-full object-cover" />
+              : <Camera size={48} className="text-primary/30" />}
           </div>
+          <input id="avatar" ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp"
+            onChange={event => void uploadPhoto(event)} className="sr-only" aria-label="Escolher foto de perfil" />
           <label
             htmlFor="avatar"
-            className="absolute -bottom-1 -right-1 bg-primary text-white rounded-full p-1.5 opacity-50"
+            className="absolute -bottom-1 -right-1 bg-primary text-white rounded-full p-1.5 cursor-pointer"
           >
             <Camera size={18} />
           </label>
         </div>
-        <Button 
-          size="sm" 
-          variant="success"
-          disabled
-          title="Foto de perfil indisponível na API atual"
-        >
-          Alterar Foto
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="success" disabled={photoBusy} onClick={() => photoInput.current?.click()}>
+            {photoBusy ? 'Enviando...' : user.profile_image_url ? 'Alterar foto' : 'Adicionar foto'}
+          </Button>
+          {user.profile_image_url && <Button size="sm" disabled={photoBusy} onClick={() => void removePhoto()}>Remover foto</Button>}
+        </div>
       </div>
 
     
@@ -108,14 +149,6 @@ export function PersonalData({ user, onUpdated }: PersonalDataProps) {
         />
 
         <Input
-          label="Username"
-          name="username"
-          value=""
-          disabled
-          placeholder="Indisponível na API atual"
-        />
-
-        <Input
           label="Email"
           name="email"
           type="email"
@@ -137,7 +170,7 @@ export function PersonalData({ user, onUpdated }: PersonalDataProps) {
           label="Telefone"
           name="cellphone"
           type="tel"
-          value={form.cellphone ?? ''}
+          value={formatPhone(form.cellphone ?? '')}
           onChange={handleChange}
           placeholder="(84) 99999-9999"
           maxLength={15}

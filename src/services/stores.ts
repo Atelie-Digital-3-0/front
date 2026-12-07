@@ -7,9 +7,11 @@ export type Store = { id: string; artisan_id: string; name: string; phone: strin
 export type StoreAddressInput = Omit<StoreAddress, 'id'>
 export type StoreInput = { name: string; phone: string; email: string; description: string | null; category_id: string; address: StoreAddressInput }
 export type StoreUpdate = { description?: string | null; phone?: string; email?: string; address?: Partial<StoreAddressInput> }
+export type ZipCodeLookup = { zipCode: string; street: string | null; neighborhood: string | null; city: string | null; state: string | null }
 
 export const stores = {
   categories: () => api.get<StoreCategory[]>('/api/stores/categories'),
+  lookupZipCode: (zipCode: string) => api.get<ZipCodeLookup>(`/api/stores/addresses/zip-code/${encodeURIComponent(zipCode)}`),
   mine: () => api.get<Store>('/api/stores/me'),
   get: (id: string) => api.get<Store>(`/api/stores/${encodeURIComponent(id)}`),
   create: (request: StoreInput, image: File, banner: File) => api.post<Store>('/api/stores', storeFormData(request, image, banner)),

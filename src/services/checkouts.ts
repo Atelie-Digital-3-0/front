@@ -21,6 +21,28 @@ export const checkouts = {
   create: (request: CheckoutRequest, key: string) =>
     api.postResult<CheckoutView>('/api/orders/checkouts', request, { 'Idempotency-Key': key }),
   get: (id: string) => api.get<CheckoutView>(`/api/orders/checkouts/${encodeURIComponent(id)}`),
+  watchStatus: async (id: string, onStatus: (status: PaymentStatus) => void, signal: AbortSignal) => {
+    const response = await api.stream(`/api/orders/checkouts/${encodeURIComponent(id)}/events`, signal)
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    try {
+      while (!signal.aborted) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n')
+        let end: number
+        while ((end = buffer.indexOf('\n\n')) >= 0) {
+          const event = buffer.slice(0, end)
+          buffer = buffer.slice(end + 2)
+          const status = event.split('\n').find(line => line.startsWith('data:'))?.slice(5).trim()
+          if (status && ['CREATING', 'PENDING', 'CREATION_UNKNOWN', 'PAID', 'EXPIRED', 'CANCELLED', 'FAILED'].includes(status)) {
+            onStatus(status as PaymentStatus)
+          }
+        }
+      }
+    } finally { reader.releaseLock() }
+  },
   cancel: (id: string) => api.post<'CREATING' | 'PENDING_PAYMENT' | 'CANCEL_REQUESTED' | 'PAID' | 'CANCELLED'>(
     `/api/orders/checkouts/${encodeURIComponent(id)}/cancel`),
 }

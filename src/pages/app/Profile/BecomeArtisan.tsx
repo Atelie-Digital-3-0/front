@@ -1,24 +1,6 @@
-import { useState } from 'react'
-import { Button } from '../../../components/ui/Button'
-import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 
 export function BecomeArtisan() {
-  const navigate = useNavigate()
-  const [isLoading, setIsLoading] = useState(false)
-
-  async function handleBecomeArtisan() {
-    setIsLoading(true)
-    
-    try {
-      navigate('/artisan/store/new')
-    } catch (error) {
-      console.error('Erro ao abrir criação de loja:', error)
-      alert('Não foi possível abrir a criação de loja. Tente novamente.')
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
   return (
     <div className="bg-card rounded-2xl p-6">
       <div className="flex flex-col gap-4">
@@ -57,13 +39,9 @@ export function BecomeArtisan() {
         </div>
 
         <div className="flex gap-3 pt-2">
-          <Button
-            onClick={handleBecomeArtisan}
-            disabled={isLoading}
-            className="bg-success hover:bg-success-dark text-white"
-          >
-            {isLoading ? 'Abrindo...' : 'Continuar para criar loja'}
-          </Button>
+          <Link to="/artisan/store/new" className="rounded-full bg-success hover:bg-success-dark text-white px-5 py-2.5 text-sm font-medium">
+            Continuar para criar loja
+          </Link>
         </div>
       </div>
     </div>

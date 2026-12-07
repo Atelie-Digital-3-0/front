@@ -39,6 +39,25 @@ test('erro preserva status, mensagem e trace ID sem vazar payload', async () => 
   })
 })
 
+test('403 de cadastro incompleto avisa a interface para redirecionar', async () => {
+  const previousWindow = globalThis.window
+  const browser = new EventTarget()
+  globalThis.window = browser
+  let notices = 0
+  browser.addEventListener('atelie:account-incomplete', () => { notices += 1 })
+  try {
+    const client = new ApiClient('https://api.example.test', () => 'token', async () =>
+      new Response(JSON.stringify({ message: 'ACCOUNT_INCOMPLETE' }), {
+        status: 403, headers: { 'Content-Type': 'application/json' },
+      }))
+    await assert.rejects(() => client.post('/api/favorites/example'), error => error instanceof ApiError && error.status === 403)
+    assert.equal(notices, 1)
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+  }
+})
+
 test('mapeia conflitos para português e mantém detalhe técnico apenas no erro', async () => {
   const client = new ApiClient('https://api.example.test', () => null, async () =>
     new Response(JSON.stringify({ message: 'Email is already registered' }), {

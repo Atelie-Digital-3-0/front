@@ -32,9 +32,10 @@ export const reviewUpdateSchema = z.object({
 
 export type ReviewUpdate = z.infer<typeof reviewUpdateSchema>
 
-// resumo de IA — GET /reviews/summary/?product_id={id}
+// Resposta de GET /api/products/{productId}/reviews/summary.
 export const reviewSummarySchema = z.object({
-  content: z.string(),
+  productId: z.string().uuid(),
+  summary: z.string(),
 })
 
 export type ReviewSummary = z.infer<typeof reviewSummarySchema>

@@ -5,7 +5,8 @@ import { Link } from 'react-router-dom'
 import { useState } from 'react'
 import { favorites } from '../../services/favorites'
 import { carts } from '../../services/carts'
-import { useAuth } from '../../hooks/useAuth'
+import { useRequireCompleteAccount } from '../../hooks/useRequireCompleteAccount'
+import { isAccountIncompleteError } from '../../services/api'
 
 type CardVariation = { id?: string | number; price: number; primary?: boolean; images: { url: string; is_primary?: boolean; display_order?: number }[] }
 type CardProduct = {
@@ -42,7 +43,7 @@ type ProductCardProps = {
 }
 
 export function ProductCard({ product, onRemoveFavorite }: ProductCardProps) {
-  const { user, login } = useAuth()
+  const requireCompleteAccount = useRequireCompleteAccount()
   const [adding, setAdding] = useState(false)
   const [actionError, setActionError] = useState('')
   const imageUrl = getPrimaryImage(product.variations)
@@ -69,9 +70,10 @@ export function ProductCard({ product, onRemoveFavorite }: ProductCardProps) {
           <FavoriteButton 
             initialFavorite={product.is_favorite === true}
             onChange={async fav => {
-              if (!user) { await login(window.location.pathname + window.location.search); return }
+              if (!(await requireCompleteAccount())) return false
               if (fav) await favorites.add(String(product.id))
               else { await favorites.remove(String(product.id)); onRemoveFavorite?.() }
+              return true
             }}
           />
         </div>
@@ -142,12 +144,12 @@ export function ProductCard({ product, onRemoveFavorite }: ProductCardProps) {
     </Link>
           {actionError && <p role="alert" className="px-4 text-xs text-danger">{actionError}</p>}
           <Button variant='secondary' className='Adicionar' disabled={adding || !product.variations.length} onClick={async () => {
-            if (!user) { await login(window.location.pathname + window.location.search); return }
+            if (!(await requireCompleteAccount())) return
             const variation = product.variations.find(value => value.primary) ?? product.variations[0]
             if (!variation.id) { setActionError('Variação indisponível.'); return }
             setAdding(true); setActionError('')
             try { await carts.add(String(variation.id), 1) }
-            catch { setActionError('Não foi possível adicionar ao carrinho.') }
+            catch (caught) { if (!isAccountIncompleteError(caught)) setActionError('Não foi possível adicionar ao carrinho.') }
             finally { setAdding(false) }
           }}>{adding ? 'Adicionando...' : 'Adicionar'}</Button>
     </div>

@@ -1,10 +1,11 @@
 import {Heart} from 'lucide-react'
 import {useState} from 'react'
+import { isAccountIncompleteError } from '../../services/api'
 
 
 type FavoriteButtonProps ={
   initialFavorite?: boolean
-  onChange?: (favorited: boolean) => Promise<void>
+  onChange?: (favorited: boolean) => Promise<boolean | void>
 }
 
 
@@ -22,9 +23,9 @@ export function FavoriteButton({initialFavorite = false, onChange}: FavoriteButt
     setBusy(true)
     setError('')
     try {
-      await onChange(next)
-      setFavorited(next)
-    } catch {
+      if (await onChange(next) !== false) setFavorited(next)
+    } catch (caught) {
+      if (isAccountIncompleteError(caught)) return
       setError('Não foi possível atualizar o favorito.')
     } finally {
       setBusy(false)

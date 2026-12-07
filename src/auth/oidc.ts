@@ -42,13 +42,13 @@ export class OidcClient {
     return `${base}/realms/${encodeURIComponent(this.config.realm)}/protocol/openid-connect/${path}`
   }
 
-  login(returnTo = '/', idpHint?: string, prompt?: 'none', action: 'auth' | 'registrations' = 'auth'): Promise<void> {
+  login(returnTo = '/', idpHint?: string, prompt?: 'none' | 'login', action: 'auth' | 'registrations' = 'auth'): Promise<void> {
     if (this.loginPromise) return this.loginPromise
     this.loginPromise = this.startLogin(returnTo, idpHint, prompt, action).finally(() => { this.loginPromise = null })
     return this.loginPromise
   }
 
-  private async startLogin(returnTo: string, idpHint?: string, prompt?: 'none', action: 'auth' | 'registrations' = 'auth'): Promise<void> {
+  private async startLogin(returnTo: string, idpHint?: string, prompt?: 'none' | 'login', action: 'auth' | 'registrations' = 'auth'): Promise<void> {
     const verifier = randomBase64Url(32)
     const state = randomBase64Url(24)
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
@@ -64,6 +64,7 @@ export class OidcClient {
     url.searchParams.set('code_challenge_method', 'S256')
     if (idpHint) url.searchParams.set('kc_idp_hint', idpHint)
     if (prompt) url.searchParams.set('prompt', prompt)
+    if (prompt === 'login') url.searchParams.set('max_age', '0')
     this.navigate(url.href)
   }
 
