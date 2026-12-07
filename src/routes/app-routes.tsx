@@ -12,8 +12,10 @@ import {NotFoundPage} from '../pages/errors/NotFound'
 import { RequireSession } from './RequireSession'
 import { ProductDetail } from '../pages/app/product-detail'
 import { OrderDetailPage } from '../pages/app/order/detail'
+import { PurchaseDetailPage } from '../pages/app/order/purchase-detail'
 import { PaymentPage } from '../pages/app/checkout/payment'
 import { PaymentApprovedPage } from '../pages/app/checkout/PaymentApproved'
+import { StoreProfile } from '../pages/artisan/store/profile'
 
 export function AppRoutes(){
   return(
@@ -21,6 +23,7 @@ export function AppRoutes(){
       <Route element={<AppLayout/>}>
         <Route path='/' element={<Home/>}/>
         <Route path='product/:id' element={<ProductDetail/>}/>
+        <Route path='stores/:id' element={<StoreProfile publicView />}/>
         <Route path="/search" element={<SearchPage />} />
         <Route path="/403" element={<ForbiddenPage />} />
         <Route element={<RequireSession />}>
@@ -34,6 +37,7 @@ export function AppRoutes(){
         <Route path="/checkout/payment/:checkoutId" element={<PaymentPage />} />
         <Route path="/checkout/success/:checkoutGroupId" element={<PaymentApprovedPage />} />
         <Route path="/orders/:orderId" element={<OrderDetailPage />} />
+        <Route path="/orders/purchases/:purchaseId" element={<PurchaseDetailPage />} />
         <Route path="/orders/list" element={<OrdersListPage/>}/>
         </Route>
       </Route>

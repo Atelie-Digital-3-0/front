@@ -2,13 +2,14 @@ import { useState, useEffect } from 'react'
 import { OrderStatusTabs, type OrderTabKey } from '../components/OrderStatusTabs'
 import { OrderCard } from '../components/OrderCard'
 import { Pagination } from '../../../../components/ui/Pagination'
-import { orders, type Order } from '../../../../services/orders'
+import { orders, type Purchase } from '../../../../services/orders'
+import { purchaseStatus } from '../../../../services/purchaseStatus'
 
 const PAGE_SIZE = 10
 
 export function OrdersListPage() {
   const [activeTab, setActiveTab] = useState<OrderTabKey>('ALL')
-  const [allOrders, setAllOrders] = useState<Order[]>([])
+  const [allOrders, setAllOrders] = useState<Purchase[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [currentPage, setCurrentPage] = useState(1)
@@ -17,10 +18,10 @@ export function OrdersListPage() {
     let active = true
     async function fetchOrders() {
       try {
-        const first = await orders.customer.list(0, 100)
-        const rest: Order[] = []
+        const first = await orders.customer.purchases(0, 100)
+        const rest: Purchase[] = []
         for (let page = 1; page < first.total_pages; page++) {
-          rest.push(...(await orders.customer.list(page, 100)).content)
+          rest.push(...(await orders.customer.purchases(page, 100)).content)
         }
         if (active) setAllOrders([...first.content, ...rest])
       } catch {
@@ -33,7 +34,7 @@ export function OrdersListPage() {
     return () => { active = false }
   }, [])
 
-  const filtered = activeTab === 'ALL' ? allOrders : allOrders.filter(order => order.status === activeTab)
+  const filtered = activeTab === 'ALL' ? allOrders : allOrders.filter(order => purchaseStatus(order) === activeTab)
   const totalItems = filtered.length
   const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE))
   const visible = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
