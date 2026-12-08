@@ -6,7 +6,7 @@ export async function loginAsClient(page, account = 'E2E') {
 
   if (!username || !password) {
     throw new Error(
-      `Set ${account}_USERNAME and ${account}_PASSWORD to credentials for a dedicated E2E client account.`,
+      `Add ${account}_USERNAME and ${account}_PASSWORD to front/.env for a dedicated E2E client account.`,
     )
   }
 

@@ -1,4 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
+import { existsSync } from 'node:fs'
+import { loadEnvFile } from 'node:process'
+
+if (existsSync('.env')) loadEnvFile('.env')
 
 const baseURL = process.env.E2E_BASE_URL || 'http://localhost'
 

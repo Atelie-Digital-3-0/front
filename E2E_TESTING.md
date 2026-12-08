@@ -28,3 +28,5 @@ npm run test:e2e
 - Generate unique names and identifiers for each scenario.
 - Run mutating tests serially and never share mutable records between workers.
 - Use fixed development users only for login scenarios; create scenario-specific application data from setup hooks.
+
+The account-completion scenario provisions a temporary, email-verified `CLIENT` in the local Keycloak realm through its Admin API. It also removes the local account row and Keycloak user after the test. The setup is restricted to loopback Keycloak URLs and requires Docker Compose with the local PostgreSQL service running. No manual user creation or email confirmation is required.
