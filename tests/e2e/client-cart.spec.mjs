@@ -1,26 +1,24 @@
 import { test, expect } from '@playwright/test'
+import { loginAsClient } from './support/client-auth.mjs'
 
-const username = process.env.E2E_USERNAME || 'cliente@atelie.dev'
-const password = process.env.E2E_PASSWORD || 'dev123'
+let cartStartedEmpty = false
+
+test.afterEach(async ({ page }) => {
+  if (!cartStartedEmpty) return
+
+  await page.goto('/cart')
+  const removeButtons = page.getByRole('button', { name: 'Remover', exact: true })
+  while (await removeButtons.count()) {
+    const previousCount = await removeButtons.count()
+    await removeButtons.first().click()
+    await expect(removeButtons).toHaveCount(previousCount - 1, { timeout: 10_000 })
+  }
+
+  cartStartedEmpty = false
+})
 
 test('client adds and removes a product from the cart', async ({ page }) => {
-  await page.goto('/')
-  await page.evaluate(() => window.sessionStorage.clear())
-
-  await page.getByRole('button', { name: 'Perfil' }).click()
-
-  await expect(page).toHaveURL(
-    /\/realms\/atelie\/protocol\/openid-connect\/auth/,
-  )
-
-  await page.locator('#username').fill(username)
-  await page.locator('#password').fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-
-  await page.waitForURL(
-    url => url.pathname !== '/auth/callback',
-    { timeout: 30_000 },
-  )
+  await loginAsClient(page)
 
   await page.waitForFunction(
     () =>
@@ -34,24 +32,10 @@ test('client adds and removes a product from the cart', async ({ page }) => {
     page.getByRole('button', { name: 'Perfil' }),
   ).toBeVisible()
 
-  // Limpa itens existentes no carrinho.
+  // A conta E2E precisa começar sem itens; nunca apague dados preexistentes.
   await page.goto('/cart')
-
-  const removeButtons = page.getByRole('button', {
-    name: 'Remover',
-    exact: true,
-  })
-
-  while (await removeButtons.count()) {
-    const count = await removeButtons.count()
-
-    await removeButtons.first().click()
-
-    await expect(removeButtons).toHaveCount(
-      Math.max(0, count - 1),
-      { timeout: 10_000 },
-    )
-  }
+  await expect(page.getByText('Seu carrinho está vazio', { exact: true })).toBeVisible()
+  cartStartedEmpty = true
 
   // Busca um produto pela interface.
   const search = page.getByRole('textbox', {

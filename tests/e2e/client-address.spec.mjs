@@ -1,20 +1,10 @@
 import { test, expect } from '@playwright/test'
-
-const username = process.env.E2E_USERNAME || 'cliente@atelie.dev'
-const password = process.env.E2E_PASSWORD || 'dev123'
+import { loginAsClient } from './support/client-auth.mjs'
 
 test('client adds and deletes an address', async ({ page }) => {
   const street = `Rua E2E ${Date.now()}`
 
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Perfil' }).click()
-
-  await expect(page).toHaveURL(/\/realms\/atelie\/protocol\/openid-connect\/auth/)
-  await page.locator('#username').fill(username)
-  await page.locator('#password').fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-
-  await expect(page).not.toHaveURL(/\/auth\/callback/)
+  await loginAsClient(page)
   await page.goto('/profile/address')
   await page.getByRole('button', { name: 'Adicionar novo endereço' }).click()
 
