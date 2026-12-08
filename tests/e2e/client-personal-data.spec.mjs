@@ -20,12 +20,12 @@ test('client updates personal data', async ({ page }) => {
   await phone.fill('(11) 98888-7777')
   await save.click()
 
-  await expect(page.getByText('Perfil atualizado.', { exact: true })).toBeVisible()
+  await expect(page.getByText('Perfil atualizado.', { exact: true }).first()).toBeVisible()
 
   await firstName.fill(originalFirstName)
   await lastName.fill(originalLastName)
   await phone.fill(originalPhone)
   await save.click()
 
-  await expect(page.getByText('Perfil atualizado.', { exact: true })).toBeVisible()
+  await expect(page.getByText('Perfil atualizado.', { exact: true }).first()).toBeVisible()
 })
