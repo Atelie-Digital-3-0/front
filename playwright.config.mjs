@@ -8,6 +8,7 @@ const baseURL = process.env.E2E_BASE_URL || 'http://localhost'
 
 export default defineConfig({
   testDir: './tests/e2e',
+  globalSetup: './tests/e2e/support/global-setup.mjs',
   testIgnore: [
     '**/client-checkout-real.spec.mjs',
     '**/artisan-store-creation-live.spec.mjs',
