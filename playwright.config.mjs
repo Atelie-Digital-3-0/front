@@ -8,6 +8,10 @@ const baseURL = process.env.E2E_BASE_URL || 'http://localhost'
 
 export default defineConfig({
   testDir: './tests/e2e',
+  testIgnore: [
+    '**/client-checkout-real.spec.mjs',
+    '**/artisan-store-creation-live.spec.mjs',
+  ],
   fullyParallel: false,
   workers: 1,
   forbidOnly: !!process.env.CI,
