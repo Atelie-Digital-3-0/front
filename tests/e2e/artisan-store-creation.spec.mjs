@@ -29,6 +29,9 @@ const store = {
 }
 
 test('client creates a store and receives artisan access', async ({ page }) => {
+  let createRequest
+  let createRequestCount = 0
+
   await page.route('**/api/stores/categories', route => route.fulfill({
     contentType: 'application/json',
     body: JSON.stringify([{ id: categoryId, name: 'Decoração' }]),
@@ -48,10 +51,14 @@ test('client creates a store and receives artisan access', async ({ page }) => {
   await page.route('**/api/stores', async route => {
     if (route.request().method() !== 'POST') return route.continue()
     const body = route.request().postData() ?? ''
-    expect(body).toContain('Ateliê E2E Isolado')
-    expect(body).toContain('Praça da Sé')
+    const requestPart = body.match(/name="request"; filename="blob"[^\r]*\r\nContent-Type: application\/json\r\n\r\n([\s\S]*?)\r\n------WebKitFormBoundary/)
+    expect(requestPart, 'store creation should include its JSON request part').not.toBeNull()
+    createRequest = JSON.parse(requestPart[1])
+    createRequestCount += 1
+    expect(body).toContain('name="image"; filename="logo.png"')
+    expect(body).toContain('name="banner"; filename="banner.png"')
     expect(route.request().headers()['content-type']).toContain('multipart/form-data')
-    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(store) })
+    return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(store) })
   })
 
   // A outbox grants the artisan role after store creation; simulate that token refresh locally.
@@ -95,7 +102,10 @@ test('client creates a store and receives artisan access', async ({ page }) => {
   }))
 
   await loginAsClient(page)
-  await page.goto('/artisan/store/new')
+  await page.goto('/profile/change-artisan')
+  await expect(page.getByRole('heading', { name: 'Você também cria produtos artesanais?' })).toBeVisible()
+  await page.getByRole('link', { name: 'Continuar para criar loja' }).click()
+  await expect(page).toHaveURL('/artisan/store/new')
   await expect(page.getByRole('heading', { name: 'Criar Minha Loja' })).toBeVisible()
 
   await page.getByRole('textbox', { name: 'Nome da Loja*' }).fill(store.name)
@@ -120,6 +130,23 @@ test('client creates a store and receives artisan access', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Criar Loja' }).click()
 
+  expect(createRequest).toEqual({
+    name: store.name,
+    phone: store.phone,
+    email: store.email,
+    description: store.description,
+    category_id: categoryId,
+    address: {
+      street: store.address.street,
+      number: store.address.number,
+      neighborhood: store.address.neighborhood,
+      city: store.address.city,
+      state: store.address.state,
+      zip_code: store.address.zip_code,
+      complement: null,
+    },
+  })
+  expect(createRequestCount).toBe(1)
   await expect(page).toHaveURL('/artisan/dashboard', { timeout: 15_000 })
   await expect(page.getByRole('link', { name: 'Sua Loja' })).toHaveAttribute('href', `/artisan/store/profile/${storeId}`)
   await expect(page.getByText('Produtos ativos', { exact: true })).toBeVisible()

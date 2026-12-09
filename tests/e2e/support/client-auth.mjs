@@ -1,8 +1,8 @@
 import { expect } from '@playwright/test'
 
 export async function loginAsClient(page, account = 'E2E') {
-  const username = process.env[`${account}_USERNAME`]
-  const password = process.env[`${account}_PASSWORD`]
+  const username = typeof account === 'string' ? process.env[`${account}_USERNAME`] : account.username
+  const password = typeof account === 'string' ? process.env[`${account}_PASSWORD`] : account.password
 
   if (!username || !password) {
     throw new Error(
