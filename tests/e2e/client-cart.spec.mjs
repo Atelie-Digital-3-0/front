@@ -42,7 +42,7 @@ test('client adds and removes a product from the cart', async ({ page }) => {
     name: 'Busque por lojas e produtos',
   })
 
-  await search.fill('laço')
+  await search.fill('Vaso')
   await search.press('Enter')
 
   await expect(page).toHaveURL(/\/search/)
