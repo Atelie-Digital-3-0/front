@@ -97,6 +97,11 @@ jobs:
           set_env ABACATEPAY_TOKEN ci-abacatepay-token
           set_env ABACATEPAY_WEBHOOK_SECRET ci-abacatepay-webhook-secret-0123456789
           set_env ABACATEPAY_WEBHOOK_SIGNING_KEY ci-abacatepay-webhook-signing-key
+          # O .env.example traz estas chaves vazias; vazias elas anulam os defaults do
+          # application.yml e o bean ShippingGateway aborta o boot ("Melhor Envio configuration required").
+          set_env MELHORENVIO_BASE_URL https://sandbox.melhorenvio.com.br/api/v2/me
+          set_env MELHORENVIO_TOKEN ci-melhorenvio-token
+          set_env MELHORENVIO_USER_AGENT 'Atelie Digital CI (ci@example.com)'
           set_env AUDIT_PUBLISH_ENABLED false
           # Expoe a API no host para o proxy do Vite (localhost:5173 -> localhost:8080).
           cat > compose.ci.yaml <<'EOF'
@@ -144,6 +149,7 @@ jobs:
             echo "atelie-core: $status"
             sleep 5
           done
+          docker compose -f compose.yaml -f compose.ci.yaml logs --no-color --tail 150 atelie-core || true
           echo "::error::atelie-core did not become healthy"
           exit 1
 
