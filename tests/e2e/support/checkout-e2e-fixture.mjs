@@ -11,6 +11,13 @@ const backendEnvPath = resolve(servicesRoot, 'Atelie-Digital/.env')
 const fixtureMarker = 'e2e-checkout-fixture'
 if (existsSync(backendEnvPath)) loadEnvFile(backendEnvPath)
 
+function composeFileArgs() {
+  const files = process.env.E2E_CHECKOUT_COMPOSE_FILES
+    ? process.env.E2E_CHECKOUT_COMPOSE_FILES.split(',')
+    : ['compose-geral.yml', 'compose.checkout-e2e.yaml']
+  return files.flatMap((file) => ['-f', resolve(servicesRoot, file.trim())])
+}
+
 function localOrigin(value, name) {
   const url = new URL(value)
   if (!['localhost', '127.0.0.1', '::1'].includes(url.hostname)) {
@@ -49,7 +56,7 @@ async function adminSession() {
 
 function psql(sql) {
   return execFileSync('docker', [
-    'compose', '-f', 'compose-geral.yml', '-f', 'compose.checkout-e2e.yaml',
+    'compose', ...composeFileArgs(),
     'exec', '-T', 'postgres-checkout-e2e', 'psql',
     '-v', 'ON_ERROR_STOP=1', '-U', 'e2e', '-d', 'atelie_e2e', '-At', '-c', sql,
   ], { cwd: servicesRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()

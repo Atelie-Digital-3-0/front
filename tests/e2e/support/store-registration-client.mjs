@@ -13,6 +13,12 @@ const usernamePrefix = 'cliente-e2e-loja-'
 
 if (existsSync(backendEnvPath)) loadEnvFile(backendEnvPath)
 
+function composeFile() {
+  if (process.env.E2E_COMPOSE_FILE) return resolve(servicesRoot, process.env.E2E_COMPOSE_FILE)
+  const legacy = resolve(servicesRoot, 'compose-geral.yml')
+  return existsSync(legacy) ? legacy : resolve(backendRoot, 'compose.yaml')
+}
+
 function localUrl(value, name) {
   const parsed = new URL(value)
   if (!['localhost', '127.0.0.1', '::1'].includes(parsed.hostname)) {
@@ -51,7 +57,7 @@ function runPsql(sql) {
     throw new Error('Local database name or username contains unsupported characters.')
   }
   return execFileSync('docker', [
-    'compose', '-f', 'compose-geral.yml', 'exec', '-T', 'postgres', 'psql',
+    'compose', '-f', composeFile(), 'exec', '-T', 'postgres', 'psql',
     '-v', 'ON_ERROR_STOP=1', '-U', databaseUser, '-d', databaseName, '-At', '-c', sql,
   ], { cwd: servicesRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
@@ -109,7 +115,7 @@ export async function cleanupStoreRegistrationClient(client) {
   if (!/^[a-z0-9.-]+$/.test(bucket)) throw new Error('Local MinIO bucket name contains unsupported characters.')
   for (const storeId of stores) {
     execFileSync('docker', [
-      'compose', '-f', 'compose-geral.yml', 'run', '--rm', '--no-deps',
+      'compose', '-f', composeFile(), 'run', '--rm', '--no-deps',
       '--entrypoint', '/bin/sh', 'minio-init', '-c',
       `mc rm --recursive --force local/${bucket}/stores/${storeId}`,
     ], { cwd: servicesRoot, stdio: ['ignore', 'pipe', 'pipe'] })
