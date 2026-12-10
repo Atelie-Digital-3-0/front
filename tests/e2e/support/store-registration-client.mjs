@@ -4,6 +4,7 @@ import { loadEnvFile } from 'node:process'
 import { execFileSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { localComposeCommand } from './compose-command.mjs'
 
 const frontRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const servicesRoot = resolve(frontRoot, '..')
@@ -12,12 +13,6 @@ const backendEnvPath = resolve(backendRoot, '.env')
 const usernamePrefix = 'cliente-e2e-loja-'
 
 if (existsSync(backendEnvPath)) loadEnvFile(backendEnvPath)
-
-function composeFile() {
-  if (process.env.E2E_COMPOSE_FILE) return resolve(servicesRoot, process.env.E2E_COMPOSE_FILE)
-  const legacy = resolve(servicesRoot, 'compose-geral.yml')
-  return existsSync(legacy) ? legacy : resolve(backendRoot, 'compose.yaml')
-}
 
 function localUrl(value, name) {
   const parsed = new URL(value)
@@ -56,10 +51,13 @@ function runPsql(sql) {
   if (!/^[A-Za-z0-9_]+$/.test(databaseUser) || !/^[A-Za-z0-9_]+$/.test(databaseName)) {
     throw new Error('Local database name or username contains unsupported characters.')
   }
-  return execFileSync('docker', [
-    'compose', '-f', composeFile(), 'exec', '-T', 'postgres', 'psql',
+  const { command, cwd } = localComposeCommand(
+    'exec', '-T', 'postgres', 'psql',
     '-v', 'ON_ERROR_STOP=1', '-U', databaseUser, '-d', databaseName, '-At', '-c', sql,
-  ], { cwd: servicesRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  )
+  return execFileSync('docker', command, {
+    cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim()
 }
 
 async function withLocalKeycloak(action) {
@@ -114,11 +112,12 @@ export async function cleanupStoreRegistrationClient(client) {
   const bucket = process.env.MINIO_BUCKET || 'atelie-media'
   if (!/^[a-z0-9.-]+$/.test(bucket)) throw new Error('Local MinIO bucket name contains unsupported characters.')
   for (const storeId of stores) {
-    execFileSync('docker', [
-      'compose', '-f', composeFile(), 'run', '--rm', '--no-deps',
+    const { command, cwd } = localComposeCommand(
+      'run', '--rm', '--no-deps',
       '--entrypoint', '/bin/sh', 'minio-init', '-c',
       `mc rm --recursive --force local/${bucket}/stores/${storeId}`,
-    ], { cwd: servicesRoot, stdio: ['ignore', 'pipe', 'pipe'] })
+    )
+    execFileSync('docker', command, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
   }
 
   runPsql(`

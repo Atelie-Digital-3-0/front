@@ -4,6 +4,7 @@ import { loadEnvFile } from 'node:process'
 import { execFileSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { localComposeCommand } from './compose-command.mjs'
 
 const frontRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const servicesRoot = resolve(frontRoot, '..')
@@ -78,11 +79,12 @@ function resetLocalAccount(keycloakId, email) {
     throw new Error('Local database name or username contains unsupported characters.')
   }
 
-  execFileSync('docker', [
-    'compose', '-f', 'compose.yaml', 'exec', '-T', 'postgres', 'psql',
+  const { command, cwd } = localComposeCommand(
+    'exec', '-T', 'postgres', 'psql',
     '-v', 'ON_ERROR_STOP=1', '-U', databaseUser, '-d', databaseName,
     '-c', `DELETE FROM accounts.accounts WHERE keycloak_id = '${keycloakId}'::uuid AND email = '${email}'`,
-  ], { cwd: backendRoot, stdio: 'pipe' })
+  )
+  execFileSync('docker', command, { cwd, stdio: 'pipe' })
 }
 
 async function findUser(keycloakUrl, token, username, realm) {

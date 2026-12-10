@@ -17,4 +17,5 @@ export async function loginAsClient(page, account = 'E2E') {
   await page.locator('#password').fill(password)
   await page.getByRole('button', { name: /sign in/i }).click()
   await expect(page).not.toHaveURL(/\/auth\/callback/)
+  await expect(page.getByRole('button', { name: 'Perfil' })).toBeVisible()
 }

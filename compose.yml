@@ -1,0 +1,38 @@
+name: atelie-front
+
+services:
+  front:
+    build:
+      context: .
+      target: dev
+    image: atelie-front:dev
+    restart: unless-stopped
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    environment:
+      VITE_API_PROXY_TARGET: http://atelie-core:8080
+      VITE_KEYCLOAK_PROXY_TARGET: http://keycloak:8080
+      VITE_KEYCLOAK_URL: ${VITE_KEYCLOAK_URL:-http://localhost:8180}
+      VITE_KEYCLOAK_REALM: ${VITE_KEYCLOAK_REALM:-atelie}
+      VITE_KEYCLOAK_CLIENT_ID: ${VITE_KEYCLOAK_CLIENT_ID:-atelie-web}
+      VITE_MELHORENVIO_SANDBOX_SIMULATION: ${VITE_MELHORENVIO_SANDBOX_SIMULATION:-false}
+    ports:
+      - "127.0.0.1:${FRONT_DEV_PORT:-5173}:5173"
+    volumes:
+      - .:/app
+      - front-node-modules:/app/node_modules
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      atelie-shared:
+        aliases: [atelie-front]
+
+networks:
+  atelie-shared:
+    name: atelie-shared
+    external: true
+
+volumes:
+  front-node-modules:

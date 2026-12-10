@@ -1,10 +1,10 @@
-name: CI
+name: Front CI
 
 on:
   # Push apenas nos branches de release: no develop o CI roda pelo PR,
   # evitando duas execucoes (push + pull_request) para o mesmo commit.
   push:
-    branches: [homolog, main]
+    branches: [homolog, main, feature/continuous-delivery]
   pull_request:
     branches: [develop, homolog, main]
   workflow_dispatch:
@@ -47,23 +47,29 @@ jobs:
     env:
       CI: 'true'
       E2E_BASE_URL: http://localhost:5173
+      E2E_API_URL: http://localhost:8080
+      VITE_API_PROXY_TARGET: http://localhost:8080
       KEYCLOAK_BASE_URL: http://localhost:8180
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: change-me-local
+      E2E_COMPOSE_FILE: infra/compose.yml
+      E2E_COMPOSE_PROJECT: atelie
     steps:
       - name: Checkout front
         uses: actions/checkout@v4
         with:
           path: front
 
-      # Usa o branch homonimo do backend quando existir (develop/main); caso contrario, main.
+      # Usa o branch de origem também no PR, mantendo a validação do stack na mesma integração.
       - name: Resolve backend branch
         id: backend
         working-directory: .
         env:
           TOKEN: ${{ secrets.BACKEND_REPO_TOKEN }}
-          TARGET: ${{ github.base_ref || github.ref_name }}
+          TARGET: ${{ github.head_ref || github.ref_name }}
         run: |
           if [ -z "$TOKEN" ]; then
-            echo "::error::Configure o secret BACKEND_REPO_TOKEN (PAT com leitura em Atelie-Digital-3-0/Atelie-Digital)."
+            echo "::error::Configure BACKEND_REPO_TOKEN com leitura em Atelie-Digital-3-0/Atelie-Digital e Atelie-Digital-3-0/infra."
             exit 1
           fi
           if git ls-remote --exit-code --heads "https://x-access-token:${TOKEN}@github.com/Atelie-Digital-3-0/Atelie-Digital.git" "$TARGET" >/dev/null; then
@@ -79,6 +85,21 @@ jobs:
           ref: ${{ steps.backend.outputs.ref }}
           token: ${{ secrets.BACKEND_REPO_TOKEN }}
           path: Atelie-Digital
+
+      - name: Checkout shared infrastructure
+        uses: actions/checkout@v4
+        with:
+          repository: Atelie-Digital-3-0/infra
+          ref: feature/continuous-delivery
+          token: ${{ secrets.BACKEND_REPO_TOKEN }}
+          path: infra
+
+      - name: Configure infrastructure environment
+        working-directory: infra
+        run: |
+          cp .env.example .env
+          cp audit/.env.example audit/.env
+          cp observability/.env.example observability/.env
 
       - name: Configure backend environment
         working-directory: Atelie-Digital
@@ -105,19 +126,28 @@ jobs:
           set_env MELHORENVIO_TOKEN ci-melhorenvio-token
           set_env MELHORENVIO_USER_AGENT 'Atelie Digital CI (ci@example.com)'
           set_env AUDIT_PUBLISH_ENABLED false
-          # Expoe a API no host para o proxy do Vite (localhost:5173 -> localhost:8080).
+      - name: Start backend stack
+        working-directory: infra
+        run: |
+          docker network inspect atelie-shared >/dev/null 2>&1 || docker network create atelie-shared
+          docker network inspect atelie-observability-net >/dev/null 2>&1 || docker network create atelie-observability-net
           cat > compose.ci.yaml <<'EOF'
           services:
             atelie-core:
+              build:
+                context: ../Atelie-Digital
+                dockerfile: Dockerfile
+              env_file: ../Atelie-Digital/.env
+              environment:
+                MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?configure MINIO_ACCESS_KEY}
+                MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?configure MINIO_SECRET_KEY}
+                MINIO_BUCKET: ${MINIO_BUCKET:-atelie-media}
               ports:
                 - "8080:8080"
+                - "8081:8081"
           EOF
-
-      - name: Start backend stack
-        working-directory: Atelie-Digital
-        run: |
-          docker compose -f compose.yaml -f compose.ci.yaml up -d --build \
-            postgres redis rabbitmq mailpit keycloak minio minio-init atelie-core
+          docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml up -d --build \
+            postgres redis rabbitmq rabbitmq-auth-init keycloak-db keycloak mailpit minio minio-init atelie-core
 
       - uses: actions/setup-node@v4
         with:
@@ -135,7 +165,7 @@ jobs:
         run: cp .env.example .env
 
       - name: Wait for Keycloak and API
-        working-directory: Atelie-Digital
+        working-directory: infra
         run: |
           for i in $(seq 1 90); do
             if curl -fsS http://localhost:8180/realms/atelie/.well-known/openid-configuration >/dev/null; then
@@ -144,14 +174,16 @@ jobs:
             [ "$i" = 90 ] && { echo "::error::Keycloak did not start"; exit 1; }
             sleep 5
           done
-          container=$(docker compose -f compose.yaml -f compose.ci.yaml ps -q atelie-core)
+          container=$(docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml ps -q atelie-core)
           for i in $(seq 1 90); do
             status=$(docker inspect --format '{{.State.Health.Status}}' "$container")
             if [ "$status" = healthy ]; then echo "API ready"; exit 0; fi
             echo "atelie-core: $status"
             sleep 5
           done
-          docker compose -f compose.yaml -f compose.ci.yaml logs --no-color --tail 150 atelie-core || true
+          docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml logs --no-color --tail 150 atelie-core || true
+          curl -sS http://localhost:8081/actuator/health/dependencies || true
+          docker inspect --format '{{json .State.Health}}' "$container" || true
           echo "::error::atelie-core did not become healthy"
           exit 1
 
@@ -169,19 +201,102 @@ jobs:
 
       - name: Backend logs
         if: failure()
-        working-directory: Atelie-Digital
-        run: docker compose -f compose.yaml -f compose.ci.yaml logs --no-color atelie-core keycloak > backend.log 2>&1 || true
+        working-directory: infra
+        run: docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml logs --no-color atelie-core keycloak > backend.log 2>&1 || true
 
       - name: Upload backend logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: backend-logs
-          path: Atelie-Digital/backend.log
+          path: infra/backend.log
           if-no-files-found: ignore
           retention-days: 7
 
       - name: Stop backend stack
         if: always()
-        working-directory: Atelie-Digital
-        run: docker compose -f compose.yaml -f compose.ci.yaml down -v
+        working-directory: infra
+        run: docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml down -v
+
+  build:
+    name: Docker build and publish
+    needs: [quality, e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate Compose
+        env:
+          FRONT_IMAGE: ghcr.io/example/atelie-front:ci
+        run: |
+          docker compose --env-file .env.example -f compose.yml config -q
+          docker compose --env-file .env.example -f prod.compose.yml config -q
+
+      - name: Build production image
+        run: docker build --tag atelie-front:ci --target prod .
+
+      - id: image-prefix
+        run: |
+          echo "prefix=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Check public configuration
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
+          KEYCLOAK_REALM: ${{ vars.KEYCLOAK_REALM }}
+          KEYCLOAK_CLIENT_ID: ${{ vars.KEYCLOAK_CLIENT_ID }}
+        run: |
+          test -n "$PUBLIC_ORIGIN" -a -n "$KEYCLOAK_REALM" -a -n "$KEYCLOAK_CLIENT_ID"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build Front
+        id: front
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: prod
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.image-prefix.outputs.prefix }}/front:${{ github.sha }}
+          cache-from: type=gha,scope=front
+          cache-to: type=gha,mode=max,scope=front
+          build-args: |
+            VITE_KEYCLOAK_URL=${{ vars.PUBLIC_ORIGIN || 'http://ateliedigital.dev.br' }}
+            VITE_KEYCLOAK_REALM=${{ vars.KEYCLOAK_REALM || 'atelie' }}
+            VITE_KEYCLOAK_CLIENT_ID=${{ vars.KEYCLOAK_CLIENT_ID || 'atelie-web' }}
+            VITE_MELHORENVIO_SANDBOX_SIMULATION=false
+
+      - name: Record published digests
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          FRONT: ${{ steps.front.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          echo "$GITHUB_SHA" > revision
+          [[ $FRONT =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "$FRONT" > front
+
+      - name: Save release metadata
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-digests
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          overwrite: true

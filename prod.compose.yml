@@ -1,0 +1,26 @@
+name: atelie-front
+
+services:
+  front:
+    image: ${FRONT_IMAGE:?set FRONT_IMAGE to a versioned GHCR image}
+    restart: always
+    environment:
+      PORT: 4173
+    expose: ["4173"]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4173/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      atelie-shared:
+        aliases: [atelie-front]
+
+networks:
+  atelie-shared:
+    name: atelie-shared
+    external: true
