@@ -47,6 +47,7 @@ jobs:
     env:
       CI: 'true'
       E2E_BASE_URL: http://localhost:5173
+      E2E_API_URL: http://localhost:8080
       KEYCLOAK_BASE_URL: http://localhost:8180
     steps:
       - name: Checkout front
