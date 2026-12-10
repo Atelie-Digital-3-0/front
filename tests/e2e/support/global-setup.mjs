@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { loadEnvFile } from 'node:process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { localComposeCommand } from './compose-command.mjs'
 
 // Prepara um ambiente local zerado (ex.: CI) para os testes que usam a conta E2E real:
 // 1. conclui o cadastro da conta E2E na API, senão toda rota protegida responde ACCOUNT_INCOMPLETE
@@ -124,10 +125,11 @@ function ensureSearchableProduct() {
       END IF;
     END $$;
   `
-  execFileSync('docker', [
-    'compose', '-f', 'compose.yaml', 'exec', '-T', 'postgres', 'psql',
+  const { command, cwd } = localComposeCommand(
+    'exec', '-T', 'postgres', 'psql',
     '-v', 'ON_ERROR_STOP=1', '-U', databaseUser, '-d', databaseName, '-c', sql,
-  ], { cwd: backendRoot, stdio: 'pipe' })
+  )
+  execFileSync('docker', command, { cwd, stdio: 'pipe' })
 }
 
 export default async function globalSetup() {
