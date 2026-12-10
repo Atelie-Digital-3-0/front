@@ -7,7 +7,14 @@ import { AuthContext, type SessionUser } from './authContext'
 type AccountResponse = { first_name: string; last_name: string; email: string; profile_image_url: string | null }
 type Claims = { given_name?: string; family_name?: string; email?: string; preferred_username?: string; realm_access?: { roles?: string[] }; resource_access?: Record<string, { roles?: string[] }> }
 const CALLBACK_RETRY_KEY = 'atelie.auth.callback-retry'
+const CROSS_TAB_AUTH_KEY = 'atelie.auth.cross-tab'
+const CROSS_TAB_PENDING_KEY = 'atelie.auth.cross-tab-pending'
+const CROSS_TAB_REQUEST_KEY = 'atelie.auth.cross-tab-request'
 const wait = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms))
+function sendCrossTabSignal(action: 'login' | 'confirmed' | 'logout') {
+  try { window.localStorage.setItem(CROSS_TAB_AUTH_KEY, JSON.stringify({ action, at: Date.now() })) }
+  catch { return }
+}
 const localKeycloakUrl = window.location.hostname === 'localhost' ? 'http://localhost:8180' : window.location.origin
 
 const oidc = new OidcClient({
@@ -31,7 +38,9 @@ async function validateSession(token: string): Promise<SessionUser> {
     ...(tokenClaims.realm_access?.roles ?? []),
     ...Object.values(tokenClaims.resource_access ?? {}).flatMap(value => value.roles ?? []),
   ])]
-  for (let attempt = 0; attempt < 4; attempt++) {
+  // A ausência de conta e falhas temporárias da API são tratadas abaixo com
+  // respostas diferentes para não atrasar o cadastro de um usuário novo.
+  for (let attempt = 0; attempt < 6; attempt++) {
     try {
       const account = await api.get<AccountResponse>('/api/accounts/me')
       console.info('[auth] Perfil confirmado', { attempt: attempt + 1 })
@@ -51,14 +60,17 @@ async function validateSession(token: string): Promise<SessionUser> {
           lastName: tokenClaims.family_name ?? '', email: tokenClaims.email ?? '',
         }
       }
-      if (error instanceof ApiError && error.status === 404 && attempt === 3) {
+      // Contas criadas pelo cadastro do Keycloak só são persistidas quando o
+      // usuário conclui o perfil. O 404 aqui é esperado, então não há motivo
+      // para repetir a consulta antes de abrir o formulário.
+      if (error instanceof ApiError && error.status === 404) {
         return {
           name: tokenClaims.given_name || tokenClaims.preferred_username || 'Usuário',
           roles, accountIncomplete: true, firstName: tokenClaims.given_name ?? '',
           lastName: tokenClaims.family_name ?? '', email: tokenClaims.email ?? '',
         }
       }
-      if (attempt < 3 && (status === 404 || status === 401 || status === 429 || (status !== null && status >= 500) || status === null)) {
+      if (attempt < 5 && (status === 401 || status === 429 || (status !== null && status >= 500) || status === null)) {
         await wait(300 * 2 ** attempt)
         continue
       }
@@ -87,8 +99,22 @@ let initialization: Promise<SessionUser | null> | null = null
 
 async function initialize(): Promise<SessionUser | null> {
   if (window.location.pathname === '/auth/callback') {
-    const result = await oidc.callback(window.location.href)
+    let result: Awaited<ReturnType<typeof oidc.callback>>
+    try {
+      result = await oidc.callback(window.location.href)
+    } catch (error) {
+      // Links de confirmação podem abrir em outra aba, sem a transação PKCE
+      // guardada na sessionStorage da aba que iniciou o cadastro. Mostre a
+      // confirmação nesta aba e avise a aba original para iniciar seu próprio login.
+      if (error instanceof Error && error.message === 'Transação de autenticação ausente') {
+        sendCrossTabSignal('confirmed')
+        window.history.replaceState(null, '', '/auth/confirmed')
+        return null
+      }
+      throw error
+    }
     if (result.error === 'login_required') {
+      window.sessionStorage.removeItem(CROSS_TAB_PENDING_KEY)
       window.sessionStorage.removeItem('atelie.auth.has-session')
       window.history.replaceState(null, '', result.returnTo)
       return null
@@ -125,11 +151,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true
     initialization ??= initialize()
     initialization.then(session => {
-      if (session) window.sessionStorage.setItem('atelie.auth.has-session', '1')
+      if (session) {
+        window.sessionStorage.setItem('atelie.auth.has-session', '1')
+        const wasCrossTabLogin = window.sessionStorage.getItem(CROSS_TAB_PENDING_KEY) === '1'
+        window.sessionStorage.removeItem(CROSS_TAB_PENDING_KEY)
+        if (!wasCrossTabLogin) {
+          sendCrossTabSignal('login')
+        }
+      }
       if (active) { setUser(session); setAuthError(null); setIsLoading(false) }
     }).catch((error: unknown) => {
       oidc.clear()
       setApiAccessToken(null)
+      window.sessionStorage.removeItem(CROSS_TAB_PENDING_KEY)
       window.sessionStorage.removeItem('atelie.auth.has-session')
       if (window.location.pathname === '/auth/callback') {
         window.history.replaceState(null, '', '/auth/callback')
@@ -142,6 +176,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
     return () => { active = false }
   }, [])
+
+  useEffect(() => {
+    function beginCrossTabLogin() {
+      window.sessionStorage.removeItem(CROSS_TAB_REQUEST_KEY)
+      window.sessionStorage.setItem(CROSS_TAB_PENDING_KEY, '1')
+      void oidc.login('/profile', undefined, 'none').catch(() => {
+        window.sessionStorage.removeItem(CROSS_TAB_PENDING_KEY)
+      })
+    }
+
+    if (!isLoading && !user && window.sessionStorage.getItem(CROSS_TAB_REQUEST_KEY) === '1') {
+      beginCrossTabLogin()
+    }
+
+    function onStorage(event: StorageEvent) {
+      if (event.key !== CROSS_TAB_AUTH_KEY || !event.newValue) return
+      let action: string | undefined
+      try { action = (JSON.parse(event.newValue) as { action?: string }).action } catch { return }
+      if ((action === 'login' || action === 'confirmed') && !user) {
+        window.sessionStorage.setItem(CROSS_TAB_REQUEST_KEY, '1')
+        if (!isLoading) beginCrossTabLogin()
+      } else if (action === 'logout') {
+        oidc.clear()
+        setApiAccessToken(null)
+        window.sessionStorage.removeItem('atelie.auth.has-session')
+        window.sessionStorage.removeItem(CROSS_TAB_REQUEST_KEY)
+        setUser(null)
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [user, isLoading])
 
   useEffect(() => {
     if (!user) return
@@ -168,6 +234,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null); setApiAccessToken(null)
     window.sessionStorage.removeItem('atelie.auth.has-session')
     window.sessionStorage.removeItem('atelie.wallet.pending-withdrawal')
+    sendCrossTabSignal('logout')
     oidc.logout()
   }, [])
   const refreshSession = useCallback(async () => {

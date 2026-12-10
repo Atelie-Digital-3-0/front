@@ -1,0 +1,112 @@
+name: Deploy Front
+run-name: Deploy Front (${{ inputs.orchestration_id || github.sha }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Main commit SHA to deploy (set by the infra orchestrator)
+        type: string
+        required: false
+      orchestration_id:
+        description: Correlation ID (set by the infra orchestrator)
+        type: string
+        required: false
+  workflow_run:
+    workflows: ["Front CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  REVISION: ${{ inputs.revision || github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  resolve:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (vars.AUTO_DEPLOY == 'true' && github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      prefix: ${{ steps.release.outputs.prefix }}
+      front: ${{ steps.release.outputs.front }}
+    steps:
+      - name: Require successful main CI for manual deployments
+        id: ci
+        uses: actions/github-script@v7
+        with:
+          script: |
+            if (context.eventName === 'workflow_run') {
+              return String(context.payload.workflow_run.id)
+            }
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              ...context.repo, workflow_id: 'ci.yml', branch: 'main',
+              event: 'push', head_sha: process.env.REVISION, per_page: 1
+            })
+            if (data.workflow_runs[0]?.conclusion !== 'success') {
+              throw new Error('Wait for main CI to pass for this commit.')
+            }
+            return String(data.workflow_runs[0].id)
+      - name: Download digests from successful CI
+        uses: actions/download-artifact@v4
+        with:
+          name: release-digests
+          github-token: ${{ github.token }}
+          run-id: ${{ fromJSON(steps.ci.outputs.result) }}
+          path: ${{ runner.temp }}/release
+      - name: Verify revision and image digests
+        id: release
+        run: |
+          cd "$RUNNER_TEMP/release"
+          [[ $(cat revision) == "$REVISION" ]]
+          echo "prefix=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          for image in front; do
+            digest=$(cat "$image")
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "$image=$digest" >> "$GITHUB_OUTPUT"
+          done
+
+  deploy:
+    needs: resolve
+    runs-on: [self-hosted, linux, atelie-production]
+    environment: production
+    timeout-minutes: 35
+    concurrency:
+      group: production-front
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Check main before touching production
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data } = await github.rest.git.getRef({...context.repo, ref: 'heads/main'})
+            if (data.object.sha !== process.env.REVISION) {
+              core.setFailed('Superseded commit. Deploy the current main revision.')
+            }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - name: Deploy locally on EC2
+        shell: bash
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          FRONT_REF: ${{ needs.resolve.outputs.prefix }}/front@${{ needs.resolve.outputs.front }}
+        run: |
+          set -euo pipefail
+          DOCKER_CONFIG="$(mktemp -d "$RUNNER_TEMP/ghcr.XXXXXXXX")"
+          export DOCKER_CONFIG
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset REGISTRY_TOKEN
+          bash scripts/deploy-prod.sh

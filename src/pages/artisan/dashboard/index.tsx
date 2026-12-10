@@ -4,7 +4,6 @@ import { MetricCard } from './components/MetricCard'
 import { SalesChart } from './components/SalesChart'
 import { RecentProducts } from './components/RecentProducts'
 import { DashboardTabs } from '../components/DashboardTabs'
-import { StoreLink } from './components/StoreLink'
 import { stores } from '../../../services/stores'
 import { products, type Product } from '../../../services/products'
 import { orders, type Order } from '../../../services/orders'
@@ -107,7 +106,6 @@ export function Dashboard() {
             : subaccount?.status === 'FAILED' ? 'Tentar novamente' : 'Vincular conta'}
         </button>
       </div>}
-      <StoreLink />
       {loading && <p className="text-sm text-text/60">Carregando dashboard...</p>}
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

@@ -12,7 +12,7 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     strictPort: true,
-    allowedHosts: ['localhost', '127.0.0.1', 'atelie_frontend'],
+    allowedHosts: ['localhost', '127.0.0.1', 'atelie_frontend', 'atelie-front'],
     proxy: {
       '/api': {
         target: apiTarget,
