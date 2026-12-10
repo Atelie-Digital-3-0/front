@@ -174,7 +174,7 @@ jobs:
             sleep 5
           done
           docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml logs --no-color --tail 150 atelie-core || true
-          curl -sS http://localhost:8081/actuator/health/readiness || true
+          curl -sS 'http://localhost:8081/actuator/health/readiness?show-details=always' || true
           docker inspect --format '{{json .State.Health}}' "$container" || true
           echo "::error::atelie-core did not become healthy"
           exit 1
