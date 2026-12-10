@@ -1,3 +1,4 @@
+
 import { defineConfig, devices } from '@playwright/test'
 import { existsSync } from 'node:fs'
 import { loadEnvFile } from 'node:process'
@@ -27,21 +28,26 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
-
-    // Tempo entre as ações do navegador.
-    launchOptions: {
-      slowMo: 800,
-    },
   },
 
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: {
+          slowMo: 1000,
+        },
+      },
     },
     {
       name: 'firefox',
-      use: { ...devices['Desktop Firefox'] },
+      use: {
+        ...devices['Desktop Firefox'],
+        launchOptions: {
+          slowMo: 1000,
+        },
+      },
     },
   ],
 

@@ -1,5 +1,4 @@
 import { test, expect } from '@playwright/test'
-import { randomBytes } from 'node:crypto'
 
 test('client opens and fills the Keycloak registration form', async ({ page }) => {
   await page.goto('/auth/sign-up')
@@ -12,8 +11,7 @@ test('client opens and fills the Keycloak registration form', async ({ page }) =
     page.getByRole('heading', { name: 'Register', exact: true }),
   ).toBeVisible()
 
-  const suffix = randomBytes(6).toString('hex')
-  const email = `cliente-e2e-${suffix}@atelie.test`
+  const email = 'alessandraaquino@gmail.com'
 
   await page
     .getByRole('textbox', { name: 'Email', exact: true })
@@ -21,11 +19,11 @@ test('client opens and fills the Keycloak registration form', async ({ page }) =
 
   await page
     .getByRole('textbox', { name: 'First name', exact: true })
-    .fill('Cliente')
+    .fill('Alessandra')
 
   await page
     .getByRole('textbox', { name: 'Last name', exact: true })
-    .fill('Apresentacao')
+    .fill('Aquino')
 
   await page
     .getByRole('textbox', { name: 'Password', exact: true })
