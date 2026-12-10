@@ -50,6 +50,8 @@ jobs:
       E2E_API_URL: http://localhost:8080
       VITE_API_PROXY_TARGET: http://localhost:8080
       KEYCLOAK_BASE_URL: http://localhost:8180
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: change-me-local
       E2E_COMPOSE_FILE: infra/compose.yml
       E2E_COMPOSE_PROJECT: atelie
     steps:
