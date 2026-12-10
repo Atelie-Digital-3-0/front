@@ -134,6 +134,10 @@ jobs:
                 context: ../Atelie-Digital
                 dockerfile: Dockerfile
               env_file: ../Atelie-Digital/.env
+    environment:
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?configure MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?configure MINIO_SECRET_KEY}
+      MINIO_BUCKET: ${MINIO_BUCKET:-atelie-media}
               ports:
                 - "8080:8080"
                 - "8081:8081"
