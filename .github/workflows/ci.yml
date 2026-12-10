@@ -4,7 +4,7 @@ on:
   # Push apenas nos branches de release: no develop o CI roda pelo PR,
   # evitando duas execucoes (push + pull_request) para o mesmo commit.
   push:
-    branches: [homolog, main]
+    branches: [homolog, main, feature/continuous-delivery]
   pull_request:
     branches: [develop, homolog, main]
   workflow_dispatch:
@@ -118,7 +118,7 @@ jobs:
       - name: Start backend stack
         working-directory: Atelie-Digital
         run: |
-          docker compose -f compose.yaml -f compose.ci.yaml up -d --build \
+          docker compose -f compose.yml -f compose.ci.yaml up -d --build \
             postgres redis rabbitmq mailpit keycloak minio minio-init atelie-core
 
       - uses: actions/setup-node@v4
@@ -146,14 +146,14 @@ jobs:
             [ "$i" = 90 ] && { echo "::error::Keycloak did not start"; exit 1; }
             sleep 5
           done
-          container=$(docker compose -f compose.yaml -f compose.ci.yaml ps -q atelie-core)
+          container=$(docker compose -f compose.yml -f compose.ci.yaml ps -q atelie-core)
           for i in $(seq 1 90); do
             status=$(docker inspect --format '{{.State.Health.Status}}' "$container")
             if [ "$status" = healthy ]; then echo "API ready"; exit 0; fi
             echo "atelie-core: $status"
             sleep 5
           done
-          docker compose -f compose.yaml -f compose.ci.yaml logs --no-color --tail 150 atelie-core || true
+          docker compose -f compose.yml -f compose.ci.yaml logs --no-color --tail 150 atelie-core || true
           echo "::error::atelie-core did not become healthy"
           exit 1
 
@@ -172,7 +172,7 @@ jobs:
       - name: Backend logs
         if: failure()
         working-directory: Atelie-Digital
-        run: docker compose -f compose.yaml -f compose.ci.yaml logs --no-color atelie-core keycloak > backend.log 2>&1 || true
+        run: docker compose -f compose.yml -f compose.ci.yaml logs --no-color atelie-core keycloak > backend.log 2>&1 || true
 
       - name: Upload backend logs
         if: failure()
@@ -186,7 +186,7 @@ jobs:
       - name: Stop backend stack
         if: always()
         working-directory: Atelie-Digital
-        run: docker compose -f compose.yaml -f compose.ci.yaml down -v
+        run: docker compose -f compose.yml -f compose.ci.yaml down -v
 
   build:
     name: Docker build and publish
@@ -228,7 +228,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       - name: Log in to GHCR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -241,8 +241,10 @@ jobs:
         with:
           context: .
           target: prod
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.image-prefix.outputs.prefix }}/front:${{ github.sha }}
+          cache-from: type=gha,scope=front
+          cache-to: type=gha,mode=max,scope=front
           build-args: |
             VITE_KEYCLOAK_URL=${{ vars.PUBLIC_ORIGIN || 'http://ateliedigital.dev.br' }}
             VITE_KEYCLOAK_REALM=${{ vars.KEYCLOAK_REALM || 'atelie' }}
