@@ -65,7 +65,7 @@ jobs:
           TARGET: ${{ github.base_ref || github.ref_name }}
         run: |
           if [ -z "$TOKEN" ]; then
-            echo "::error::Configure o secret BACKEND_REPO_TOKEN (PAT com leitura em Atelie-Digital-3-0/Atelie-Digital)."
+            echo "::error::Configure BACKEND_REPO_TOKEN com leitura em Atelie-Digital-3-0/Atelie-Digital e Atelie-Digital-3-0/infra."
             exit 1
           fi
           if git ls-remote --exit-code --heads "https://x-access-token:${TOKEN}@github.com/Atelie-Digital-3-0/Atelie-Digital.git" "$TARGET" >/dev/null; then
@@ -81,6 +81,21 @@ jobs:
           ref: ${{ steps.backend.outputs.ref }}
           token: ${{ secrets.BACKEND_REPO_TOKEN }}
           path: Atelie-Digital
+
+      - name: Checkout shared infrastructure
+        uses: actions/checkout@v4
+        with:
+          repository: Atelie-Digital-3-0/infra
+          ref: main
+          token: ${{ secrets.BACKEND_REPO_TOKEN }}
+          path: infra
+
+      - name: Configure infrastructure environment
+        working-directory: infra
+        run: |
+          cp .env.example .env
+          cp audit/.env.example audit/.env
+          cp observability/.env.example observability/.env
 
       - name: Configure backend environment
         working-directory: Atelie-Digital
@@ -107,19 +122,23 @@ jobs:
           set_env MELHORENVIO_TOKEN ci-melhorenvio-token
           set_env MELHORENVIO_USER_AGENT 'Atelie Digital CI (ci@example.com)'
           set_env AUDIT_PUBLISH_ENABLED false
-          # Expoe a API no host para o proxy do Vite (localhost:5173 -> localhost:8080).
+      - name: Start backend stack
+        working-directory: infra
+        run: |
+          docker network inspect atelie-shared >/dev/null 2>&1 || docker network create atelie-shared
+          docker network inspect atelie-observability-net >/dev/null 2>&1 || docker network create atelie-observability-net
           cat > compose.ci.yaml <<'EOF'
           services:
             atelie-core:
+              build:
+                context: ../Atelie-Digital
+                dockerfile: Dockerfile
+              env_file: ../Atelie-Digital/.env
               ports:
                 - "8080:8080"
           EOF
-
-      - name: Start backend stack
-        working-directory: Atelie-Digital
-        run: |
-          docker compose -f compose.yml -f compose.ci.yaml up -d --build \
-            postgres redis rabbitmq mailpit keycloak minio minio-init atelie-core
+          docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml up -d --build \
+            postgres redis rabbitmq rabbitmq-auth-init keycloak-db keycloak mailpit minio minio-init atelie-core
 
       - uses: actions/setup-node@v4
         with:
@@ -137,7 +156,7 @@ jobs:
         run: cp .env.example .env
 
       - name: Wait for Keycloak and API
-        working-directory: Atelie-Digital
+        working-directory: infra
         run: |
           for i in $(seq 1 90); do
             if curl -fsS http://localhost:8180/realms/atelie/.well-known/openid-configuration >/dev/null; then
@@ -146,14 +165,14 @@ jobs:
             [ "$i" = 90 ] && { echo "::error::Keycloak did not start"; exit 1; }
             sleep 5
           done
-          container=$(docker compose -f compose.yml -f compose.ci.yaml ps -q atelie-core)
+          container=$(docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml ps -q atelie-core)
           for i in $(seq 1 90); do
             status=$(docker inspect --format '{{.State.Health.Status}}' "$container")
             if [ "$status" = healthy ]; then echo "API ready"; exit 0; fi
             echo "atelie-core: $status"
             sleep 5
           done
-          docker compose -f compose.yml -f compose.ci.yaml logs --no-color --tail 150 atelie-core || true
+          docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml logs --no-color --tail 150 atelie-core || true
           echo "::error::atelie-core did not become healthy"
           exit 1
 
@@ -171,22 +190,22 @@ jobs:
 
       - name: Backend logs
         if: failure()
-        working-directory: Atelie-Digital
-        run: docker compose -f compose.yml -f compose.ci.yaml logs --no-color atelie-core keycloak > backend.log 2>&1 || true
+        working-directory: infra
+        run: docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml logs --no-color atelie-core keycloak > backend.log 2>&1 || true
 
       - name: Upload backend logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: backend-logs
-          path: Atelie-Digital/backend.log
+          path: infra/backend.log
           if-no-files-found: ignore
           retention-days: 7
 
       - name: Stop backend stack
         if: always()
-        working-directory: Atelie-Digital
-        run: docker compose -f compose.yml -f compose.ci.yaml down -v
+        working-directory: infra
+        run: docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml down -v
 
   build:
     name: Docker build and publish
