@@ -1,4 +1,3 @@
-
 name: Front CI
 
 on:
@@ -186,7 +185,7 @@ jobs:
 
   build:
     name: Docker build and publish
-    needs: [quality]
+    needs: [quality, e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
