@@ -56,13 +56,13 @@ jobs:
         with:
           path: front
 
-      # Usa o branch homonimo do backend quando existir (develop/main); caso contrario, main.
+      # Usa o branch de origem também no PR, mantendo a validação do stack na mesma integração.
       - name: Resolve backend branch
         id: backend
         working-directory: .
         env:
           TOKEN: ${{ secrets.BACKEND_REPO_TOKEN }}
-          TARGET: ${{ github.base_ref || github.ref_name }}
+          TARGET: ${{ github.head_ref || github.ref_name }}
         run: |
           if [ -z "$TOKEN" ]; then
             echo "::error::Configure BACKEND_REPO_TOKEN com leitura em Atelie-Digital-3-0/Atelie-Digital e Atelie-Digital-3-0/infra."
