@@ -136,6 +136,7 @@ jobs:
               env_file: ../Atelie-Digital/.env
               ports:
                 - "8080:8080"
+              - "8081:8081"
           EOF
           docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml up -d --build \
             postgres redis rabbitmq rabbitmq-auth-init keycloak-db keycloak mailpit minio minio-init atelie-core
@@ -173,6 +174,8 @@ jobs:
             sleep 5
           done
           docker compose -p atelie -f compose.yml -f ../Atelie-Digital/compose.yml -f compose.ci.yaml logs --no-color --tail 150 atelie-core || true
+          curl -sS http://localhost:8081/actuator/health/readiness || true
+          docker inspect --format '{{json .State.Health}}' "$container" || true
           echo "::error::atelie-core did not become healthy"
           exit 1
 
