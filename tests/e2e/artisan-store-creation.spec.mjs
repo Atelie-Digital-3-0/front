@@ -51,7 +51,9 @@ test('client creates a store and receives artisan access', async ({ page }) => {
   await page.route('**/api/stores', async route => {
     if (route.request().method() !== 'POST') return route.continue()
     const body = route.request().postData() ?? ''
-    const requestPart = body.match(/name="request"; filename="blob"[^\r]*\r\nContent-Type: application\/json\r\n\r\n([\s\S]*?)\r\n------WebKitFormBoundary/)
+    const requestPart = body.match(
+      /name="request"[^\r\n]*\r\n(?:Content-Type:[^\r\n]*\r\n)?\r\n([\s\S]*?)\r\n-{2,}/i,
+    )
     expect(requestPart, 'store creation should include its JSON request part').not.toBeNull()
     createRequest = JSON.parse(requestPart[1])
     createRequestCount += 1

@@ -1,8 +1,10 @@
 name: CI
 
 on:
+  # Push apenas nos branches de release: no develop o CI roda pelo PR,
+  # evitando duas execucoes (push + pull_request) para o mesmo commit.
   push:
-    branches: [develop, homolog, main]
+    branches: [homolog, main]
   pull_request:
     branches: [develop, homolog, main]
   workflow_dispatch:
@@ -126,8 +128,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium firefox
 
       - name: Configure front environment
         run: cp .env.example .env
