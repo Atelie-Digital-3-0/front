@@ -1,47 +1,54 @@
 import { test, expect } from '@playwright/test'
+import { randomBytes } from 'node:crypto'
 
 test('client opens and fills the Keycloak registration form', async ({ page }) => {
   await page.goto('/auth/sign-up')
 
-  await expect(page).toHaveURL(
+  await expect(page.getByRole('heading', { name: 'Criar conta' })).toBeVisible()
+  const registrationPagePromise = page.context().waitForEvent('page')
+  await page.getByRole('button', { name: 'Continuar cadastro' }).click()
+  const registrationPage = await registrationPagePromise
+
+  await expect(registrationPage).toHaveURL(
     /\/realms\/atelie\/protocol\/openid-connect\/registrations/,
   )
 
   await expect(
-    page.getByRole('heading', { name: 'Register', exact: true }),
+    registrationPage.getByRole('heading', { name: 'Register', exact: true }),
   ).toBeVisible()
 
-  const email = 'alessandraaquino@gmail.com'
+  const suffix = randomBytes(6).toString('hex')
+  const email = `cliente-e2e-${suffix}@atelie.test`
 
-  await page
+  await registrationPage
     .getByRole('textbox', { name: 'Email', exact: true })
     .fill(email)
 
-  await page
+  await registrationPage
     .getByRole('textbox', { name: 'First name', exact: true })
-    .fill('Alessandra')
+    .fill('Cliente')
 
-  await page
+  await registrationPage
     .getByRole('textbox', { name: 'Last name', exact: true })
-    .fill('Aquino')
+    .fill('E2E')
 
-  await page
+  await registrationPage
     .getByRole('textbox', { name: 'Password', exact: true })
     .fill('Apresentacao@123')
 
-  await page
+  await registrationPage
     .getByRole('textbox', { name: 'Confirm password', exact: true })
     .fill('Apresentacao@123')
 
   await expect(
-    page.getByRole('textbox', { name: 'Email', exact: true }),
+    registrationPage.getByRole('textbox', { name: 'Email', exact: true }),
   ).toHaveValue(email)
 
-  await page
+  await registrationPage
     .getByRole('button', { name: 'Register', exact: true })
     .click()
 
-  await expect(page).not.toHaveURL(
+  await expect(registrationPage).not.toHaveURL(
     /\/realms\/atelie\/protocol\/openid-connect\/registrations/,
   )
 })
