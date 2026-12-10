@@ -86,7 +86,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Atelie-Digital-3-0/infra
-          ref: main
+          ref: feature/continuous-delivery
           token: ${{ secrets.BACKEND_REPO_TOKEN }}
           path: infra
 
