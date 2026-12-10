@@ -22,6 +22,8 @@ export function PaymentPage() {
   const [checkout, setCheckout] = useState<CheckoutView | null>(initial ?? null)
   const [qrCode, setQrCode] = useState('')
   const [copied, setCopied] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const [cancelRequested, setCancelRequested] = useState(false)
   const [methodSelected, setMethodSelected] = useState(false)
   const [error, setError] = useState(activeCheckoutId ? '' : 'Checkout não informado. Volte ao carrinho e tente novamente.')
 
@@ -92,6 +94,27 @@ export function PaymentPage() {
     } catch { notify('error', 'Não foi possível copiar o código Pix.') }
   }
 
+  async function cancelCheckout() {
+    if (!activeCheckoutId) return
+    setCancelling(true)
+    setError('')
+    try {
+      const status = await checkouts.cancel(activeCheckoutId)
+      if (status === 'CANCELLED') {
+        setCheckout(current => current ? { ...current, payment_status: 'CANCELLED' } : current)
+      } else if (status === 'CANCEL_REQUESTED') {
+        setCancelRequested(true)
+      } else {
+        const current = await checkouts.get(activeCheckoutId)
+        setCheckout(current)
+      }
+    } catch {
+      setError('Não foi possível cancelar o checkout. Tente novamente.')
+    } finally {
+      setCancelling(false)
+    }
+  }
+
   if (error && !checkout) return <p role="alert" className="text-sm text-danger">{error}</p>
   if (!checkout) return <p className="text-sm text-text/60">Carregando pagamento...</p>
 
@@ -138,8 +161,15 @@ export function PaymentPage() {
             {copied ? <Check size={16} /> : <Copy size={16} />}
             {copied ? 'Código copiado' : 'Copiar código PIX'}
           </Button>
+          {checkout.payment_status === 'PENDING' && !cancelRequested && (
+            <Button onClick={() => void cancelCheckout()} disabled={cancelling} variant="outline" fullWidth>
+              {cancelling ? 'Cancelando checkout...' : 'Cancelar checkout'}
+            </Button>
+          )}
         </>
       )}
+
+      {cancelRequested && <p role="status" className="text-sm text-text/60">Solicitação de cancelamento enviada. Aguardando confirmação do pagamento.</p>}
 
       {unavailable && <Button onClick={() => navigate('/cart')}>Voltar ao carrinho</Button>}
     </div>
