@@ -92,16 +92,6 @@ export function PaymentPage() {
     } catch { notify('error', 'Não foi possível copiar o código Pix.') }
   }
 
-  async function cancel() {
-    if (!checkout) return
-    try {
-      await checkouts.cancel(checkout.checkout_id)
-      setCheckout(await checkouts.get(checkout.checkout_id))
-    } catch {
-      notify('error', 'Não foi possível solicitar o cancelamento.')
-    }
-  }
-
   if (error && !checkout) return <p role="alert" className="text-sm text-danger">{error}</p>
   if (!checkout) return <p className="text-sm text-text/60">Carregando pagamento...</p>
 
@@ -148,7 +138,6 @@ export function PaymentPage() {
             {copied ? <Check size={16} /> : <Copy size={16} />}
             {copied ? 'Código copiado' : 'Copiar código PIX'}
           </Button>
-          <Button variant="outline" onClick={() => void cancel()}>Cancelar checkout</Button>
         </>
       )}
 

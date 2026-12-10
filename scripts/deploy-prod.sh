@@ -1,32 +1,54 @@
-#!/bin/sh
-set -eu
-compose() { docker compose --env-file .env -f prod.compose.yml "$@"; }
-docker network inspect atelie-shared >/dev/null 2>&1 || docker network create atelie-shared >/dev/null
-set_env_value() {
-  key=$1 value=$2
-  tmp=$(mktemp .env.XXXXXX)
-  awk -v key="$key" -v value="$value" 'BEGIN{found=0} index($0,key "=")==1{print key "=" value;found=1;next}{print} END{if(!found)print key "=" value}' .env > "$tmp"
-  chmod 600 "$tmp"; mv "$tmp" .env
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+root=${ATELIE_ROOT:-/opt/atelie}
+exec 9>"$root/.deploy.lock"
+flock -w 600 9
+[[ $REVISION == "$(git rev-parse HEAD)" ]] || exit 1
+base="$root/front"
+services=(front)
+
+mkdir -p "$base/releases"
+release=$(mktemp -d "$base/releases/$REVISION.XXXXXXXX")
+previous=$(readlink -e "$base/current" || true)
+cp prod.compose.yml "$release/"
+[[ $FRONT_REF =~ @sha256:[0-9a-f]{64}$ ]] || exit 1
+printf 'FRONT_IMAGE=%s\n' "$FRONT_REF" >> "$release/.env"
+
+compose() {
+  docker compose --env-file .env -f prod.compose.yml "$@"
 }
-previous=$(compose ps -q front | xargs -r docker inspect --format '{{.Config.Image}}' 2>/dev/null || true)
+
+cd "$release"
 compose config -q
-compose pull front
-compose up -d --no-deps front
-attempt=0
-while :; do
-  id=$(compose ps -q front)
-  status=missing
-  [ -z "$id" ] || status=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id")
-  [ "$status" = healthy ] && break
-  attempt=$((attempt + 1))
-  if [ "$attempt" -ge 36 ]; then
-    echo 'Frontend healthcheck failed; attempting image rollback.' >&2
-    if [ -n "$previous" ]; then
-      set_env_value FRONT_IMAGE "$previous"
-      compose up -d --no-deps --pull never front || true
-    fi
-    exit 1
-  fi
-  sleep 5
+for network in atelie-shared; do
+  docker network inspect "$network" >/dev/null 2>&1 || docker network create "$network" >/dev/null
 done
-compose ps front
+compose pull "${services[@]}"
+
+start() {
+  compose up -d --pull never --wait --wait-timeout 300 "${services[@]}"
+}
+
+link_release() {
+  ln -sfn "$1" "$base/.$2.new"
+  mv -Tf "$base/.$2.new" "$base/$2"
+}
+
+if start; then
+  if [[ -f $previous/prod.compose.yml ]]; then
+    link_release "$previous" previous
+  fi
+  link_release "$release" current
+  echo "Deployed $REVISION"
+else
+  compose ps --all "${services[@]}" || true
+  if [[ -f $previous/prod.compose.yml ]]; then
+    echo 'Restoring previous configuration and images.' >&2
+    cd "$previous"
+    start || echo 'Rollback failed. Manual recovery required.' >&2
+  else
+    echo 'No previous release. Inspect the first deployment.' >&2
+  fi
+  exit 1
+fi
