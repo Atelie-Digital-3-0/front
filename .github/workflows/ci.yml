@@ -1,6 +1,8 @@
 name: Front CI
 
 on:
+  # Push apenas nos branches de release: no develop o CI roda pelo PR,
+  # evitando duas execucoes (push + pull_request) para o mesmo commit.
   push:
     branches: [homolog, main]
   pull_request:
@@ -10,6 +12,7 @@ on:
 permissions:
   contents: read
 
+# Cancela execucoes antigas do mesmo branch/PR quando entra um novo commit
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -196,11 +199,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
 
       - name: Validate Compose
         env:
