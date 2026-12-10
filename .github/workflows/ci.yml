@@ -19,8 +19,7 @@ jobs:
   quality:
     name: Lint, unit tests and build
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -34,61 +33,156 @@ jobs:
       - run: npm test
       - run: npm run build
 
-      - name: Validate deployment and simulate rollback
-        run: bash scripts/test-deploy.sh
-
-  docker:
-    name: Docker build and publish
-    needs: [quality]
+  e2e:
+    name: Playwright E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    permissions:
-      contents: read
-      packages: write
-
+    # Os helpers dos testes resolvem o backend em ../Atelie-Digital, entao os dois
+    # repositorios ficam lado a lado dentro do workspace.
+    defaults:
+      run:
+        working-directory: front
+    env:
+      CI: 'true'
+      E2E_BASE_URL: http://localhost:5173
+      KEYCLOAK_BASE_URL: http://localhost:8180
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout front
+        uses: actions/checkout@v4
         with:
-          persist-credentials: false
+          path: front
 
-      - name: Validate Compose
+      # Usa o branch homonimo do backend quando existir (develop/main); caso contrario, main.
+      - name: Resolve backend branch
+        id: backend
+        working-directory: .
         env:
-          FRONT_IMAGE: ghcr.io/example/atelie-front:ci
+          TOKEN: ${{ secrets.BACKEND_REPO_TOKEN }}
+          TARGET: ${{ github.base_ref || github.ref_name }}
         run: |
-          docker compose --env-file .env.example -f compose.yml config -q
-          docker compose --env-file .env.example -f prod.compose.yml config -q
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Configure o secret BACKEND_REPO_TOKEN (PAT com leitura em Atelie-Digital-3-0/Atelie-Digital)."
+            exit 1
+          fi
+          if git ls-remote --exit-code --heads "https://x-access-token:${TOKEN}@github.com/Atelie-Digital-3-0/Atelie-Digital.git" "$TARGET" >/dev/null; then
+            echo "ref=$TARGET" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Build production image
-        run: docker build --tag atelie-front:ci --target prod .
+      - name: Checkout backend
+        uses: actions/checkout@v4
+        with:
+          repository: Atelie-Digital-3-0/Atelie-Digital
+          ref: ${{ steps.backend.outputs.ref }}
+          token: ${{ secrets.BACKEND_REPO_TOKEN }}
+          path: Atelie-Digital
 
-      - id: image-prefix
+      - name: Configure backend environment
+        working-directory: Atelie-Digital
         run: |
-          echo "prefix=ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+          cp .env.example .env
+          set_env() {
+            sed -i "/^$1=/d" .env
+            echo "$1=$2" >> .env
+          }
+          set_env DATABASE_NAME atelie
+          set_env DATABASE_USERNAME atelie
+          set_env DATABASE_PASSWORD atelie
+          set_env DATABASE_PORT 5433
+          set_env REDIS_PASSWORD ''
+          set_env KEYCLOAK_ROLES_CLIENT_SECRET dev-client-secret
+          set_env MINIO_ACCESS_KEY ci-minio-access
+          set_env MINIO_SECRET_KEY ci-minio-secret
+          set_env ABACATEPAY_TOKEN ci-abacatepay-token
+          set_env ABACATEPAY_WEBHOOK_SECRET ci-abacatepay-webhook-secret-0123456789
+          set_env ABACATEPAY_WEBHOOK_SIGNING_KEY ci-abacatepay-webhook-signing-key
+          # O .env.example traz estas chaves vazias; vazias elas anulam os defaults do
+          # application.yml e o bean ShippingGateway aborta o boot ("Melhor Envio configuration required").
+          set_env MELHORENVIO_BASE_URL https://sandbox.melhorenvio.com.br/api/v2/me
+          set_env MELHORENVIO_TOKEN ci-melhorenvio-token
+          set_env MELHORENVIO_USER_AGENT 'Atelie Digital CI (ci@example.com)'
+          set_env AUDIT_PUBLISH_ENABLED false
+          # Expoe a API no host para o proxy do Vite (localhost:5173 -> localhost:8080).
+          cat > compose.ci.yaml <<'EOF'
+          services:
+            atelie-core:
+              ports:
+                - "8080:8080"
+          EOF
 
-      - uses: docker/setup-buildx-action@v3
+      - name: Start backend stack
+        working-directory: Atelie-Digital
+        run: |
+          docker compose -f compose.yaml -f compose.ci.yaml up -d --build \
+            postgres redis rabbitmq mailpit keycloak minio minio-init atelie-core
 
-      - name: Log in to GHCR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
+      - uses: actions/setup-node@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          node-version: 24
+          cache: npm
+          cache-dependency-path: front/package-lock.json
 
-      - name: Build Front
-        id: front
-        uses: docker/build-push-action@v6
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium firefox
+
+      - name: Configure front environment
+        run: cp .env.example .env
+
+      - name: Wait for Keycloak and API
+        working-directory: Atelie-Digital
+        run: |
+          for i in $(seq 1 90); do
+            if curl -fsS http://localhost:8180/realms/atelie/.well-known/openid-configuration >/dev/null; then
+              echo "Keycloak ready"; break
+            fi
+            [ "$i" = 90 ] && { echo "::error::Keycloak did not start"; exit 1; }
+            sleep 5
+          done
+          container=$(docker compose -f compose.yaml -f compose.ci.yaml ps -q atelie-core)
+          for i in $(seq 1 90); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' "$container")
+            if [ "$status" = healthy ]; then echo "API ready"; exit 0; fi
+            echo "atelie-core: $status"
+            sleep 5
+          done
+          docker compose -f compose.yaml -f compose.ci.yaml logs --no-color --tail 150 atelie-core || true
+          echo "::error::atelie-core did not become healthy"
+          exit 1
+
+      - name: Run Playwright tests
+        run: npm run test:e2e
+
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@v4
         with:
-          context: .
-          target: prod
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          tags: ${{ steps.image-prefix.outputs.prefix }}/front:${{ github.sha }}
-          build-args: |
-            VITE_KEYCLOAK_URL=${{ vars.PUBLIC_ORIGIN || 'http://ateliedigital.dev.br' }}
-            VITE_KEYCLOAK_REALM=${{ vars.KEYCLOAK_REALM || 'atelie' }}
-            VITE_KEYCLOAK_CLIENT_ID=${{ vars.KEYCLOAK_CLIENT_ID || 'atelie-web' }}
-            VITE_MELHORENVIO_SANDBOX_SIMULATION=false
+          name: playwright-results
+          path: front/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
+      - name: Backend logs
+        if: failure()
+        working-directory: Atelie-Digital
+        run: docker compose -f compose.yaml -f compose.ci.yaml logs --no-color atelie-core keycloak > backend.log 2>&1 || true
+
+      - name: Upload backend logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-logs
+          path: Atelie-Digital/backend.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Stop backend stack
+        if: always()
+        working-directory: Atelie-Digital
+        run: docker compose -f compose.yaml -f compose.ci.yaml down -v
 
   build:
     name: Docker build and publish
@@ -175,160 +269,3 @@ jobs:
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
           overwrite: true
-
-  e2e:
-    name: Playwright E2E
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-
-    defaults:
-      run:
-        working-directory: front
-
-    env:
-      CI: 'true'
-      E2E_BASE_URL: http://localhost:5173
-      E2E_API_URL: http://127.0.0.1:8080
-      KEYCLOAK_BASE_URL: http://localhost:8180
-
-    steps:
-      - name: Checkout front
-        uses: actions/checkout@v4
-        with:
-          path: front
-
-      - name: Resolve backend branch
-        id: backend
-        working-directory: .
-        env:
-          TOKEN: ${{ secrets.BACKEND_REPO_TOKEN }}
-          TARGET: ${{ github.base_ref || github.ref_name }}
-        run: |
-          if [ -z "$TOKEN" ]; then
-            echo "::error::Configure o secret BACKEND_REPO_TOKEN."
-            exit 1
-          fi
-          if git ls-remote --exit-code --heads "https://x-access-token:${TOKEN}@github.com/Atelie-Digital-3-0/Atelie-Digital.git" "$TARGET" >/dev/null; then
-            echo "ref=$TARGET" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=main" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Checkout backend
-        uses: actions/checkout@v4
-        with:
-          repository: Atelie-Digital-3-0/Atelie-Digital
-          ref: ${{ steps.backend.outputs.ref }}
-          token: ${{ secrets.BACKEND_REPO_TOKEN }}
-          path: Atelie-Digital
-
-      - name: Configure backend environment
-        working-directory: Atelie-Digital
-        run: |
-          cp .env.example .env
-          set_env() {
-            sed -i "/^$1=/d" .env
-            echo "$1=$2" >> .env
-          }
-          set_env DATABASE_NAME atelie
-          set_env DATABASE_USERNAME atelie
-          set_env DATABASE_PASSWORD atelie
-          set_env DATABASE_PORT 5433
-          set_env REDIS_PASSWORD ''
-          set_env KEYCLOAK_ROLES_CLIENT_SECRET dev-client-secret
-          set_env MINIO_ACCESS_KEY ci-minio-access
-          set_env MINIO_SECRET_KEY ci-minio-secret
-          set_env ABACATEPAY_TOKEN ci-abacatepay-token
-          set_env ABACATEPAY_WEBHOOK_SECRET ci-abacatepay-webhook-secret-0123456789
-          set_env ABACATEPAY_WEBHOOK_SIGNING_KEY ci-abacatepay-webhook-signing-key
-          set_env MELHORENVIO_BASE_URL https://sandbox.melhorenvio.com.br/api/v2/me
-          set_env MELHORENVIO_TOKEN ci-melhorenvio-token
-          set_env MELHORENVIO_USER_AGENT 'Atelie Digital CI (ci@example.com)'
-          set_env AUDIT_PUBLISH_ENABLED false
-
-          cat > compose.ci.yaml <<'EOF'
-          services:
-            atelie-core:
-              ports:
-                - "8080:8080"
-          EOF
-
-      - name: Start backend stack
-        working-directory: Atelie-Digital
-        run: |
-          docker compose -f compose.yaml -f compose.ci.yaml up -d --build \
-            postgres redis rabbitmq mailpit keycloak minio minio-init atelie-core
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: front/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium firefox
-
-      - name: Configure front environment
-        run: cp .env.example .env
-
-      - name: Wait for Keycloak and API
-        working-directory: Atelie-Digital
-        run: |
-          for i in $(seq 1 90); do
-            if curl -fsS http://localhost:8180/realms/atelie/.well-known/openid-configuration >/dev/null; then
-              echo "Keycloak ready"
-              break
-            fi
-            [ "$i" = 90 ] && { echo "::error::Keycloak did not start"; exit 1; }
-            sleep 5
-          done
-
-          container=$(docker compose -f compose.yaml -f compose.ci.yaml ps -q atelie-core)
-
-          for i in $(seq 1 90); do
-            status=$(docker inspect --format '{{.State.Health.Status}}' "$container")
-            if [ "$status" = healthy ]; then
-              echo "API ready"
-              exit 0
-            fi
-            echo "atelie-core: $status"
-            sleep 5
-          done
-
-          docker compose -f compose.yaml -f compose.ci.yaml logs --no-color --tail 150 atelie-core || true
-          echo "::error::atelie-core did not become healthy"
-          exit 1
-
-      - name: Run Playwright tests
-        run: npm run test:e2e
-
-      - name: Upload Playwright results
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-results
-          path: front/test-results/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Backend logs
-        if: failure()
-        working-directory: Atelie-Digital
-        run: docker compose -f compose.yaml -f compose.ci.yaml logs --no-color atelie-core keycloak > backend.log 2>&1 || true
-
-      - name: Upload backend logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-logs
-          path: Atelie-Digital/backend.log
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Stop backend stack
-        if: always()
-        working-directory: Atelie-Digital
-        run: docker compose -f compose.yaml -f compose.ci.yaml down -v
